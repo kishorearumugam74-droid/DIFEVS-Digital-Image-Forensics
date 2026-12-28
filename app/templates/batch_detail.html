@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Batch {{ batch.batch_ref }}{% endblock %}
+{% block page_heading %}Batch Summary · {{ batch.batch_ref }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <span class="font-mono text-cyan fw-semibold">{{ batch.batch_ref }}</span>
+        <span class="text-secondary-cyber small ms-2">Created {{ batch.created_at|format_ts }} by @{{ batch.username }}</span>
+        {% if batch.case_code %}<a href="{{ url_for('adv.case_detail', case_id=batch.case_id) }}" class="badge-soft badge-cyan ms-2">{{ batch.case_code }}</a>{% endif %}
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('adv.batch_pdf', batch_id=batch.id) }}" class="btn btn-sm btn-cyber"><i class="bi bi-file-earmark-pdf me-1"></i>Download Batch PDF</a>
+        <a href="{{ url_for('adv.batch_analysis') }}" class="btn btn-sm btn-cyber-outline">New Batch</a>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3"><div class="kpi-card" style="--kpi-accent:#22d3ee;"><div class="kpi-label">Uploaded</div><div class="kpi-value">{{ batch.total_files }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card" style="--kpi-accent:#10b981;"><div class="kpi-label">Analyzed</div><div class="kpi-value">{{ batch.succeeded_count }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card" style="--kpi-accent:#f43f5e;"><div class="kpi-label">Suspicious Flagged</div><div class="kpi-value">{{ batch.suspicious_count }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card" style="--kpi-accent:#f59e0b;"><div class="kpi-label">Rejected</div><div class="kpi-value">{{ batch.failed_count }}</div></div></div>
+</div>
+
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header"><h2 class="cyber-card-title"><i class="bi bi-list-check text-cyan"></i> Individual Forensic Results</h2></div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-hover mb-0">
+            <thead><tr><th>Evidence ID</th><th>Filename</th><th>Dimensions</th><th>SHA-256</th><th>Score</th><th>Risk</th><th class="text-end">Reports</th></tr></thead>
+            <tbody>
+                {% for a in analyses %}
+                <tr>
+                    <td class="font-mono small text-cyan">{{ a.evidence_id or a.case_ref }}</td>
+                    <td class="small fw-medium">{{ a.original_filename }}</td>
+                    <td class="small text-secondary-cyber">{{ a.image_format }} · {{ a.width }}×{{ a.height }}</td>
+                    <td class="font-mono small text-muted-cyber">{{ a.sha256_hash[:12] }}…</td>
+                    <td class="fw-semibold">{{ a.indicator_score }}/100</td>
+                    <td><span class="badge-soft badge-risk-{{ a.risk_level|lower }}">{{ a.risk_level }}</span></td>
+                    <td class="text-end text-nowrap">
+                        <a href="{{ url_for('main.report', analysis_id=a.id) }}" class="btn btn-sm btn-cyber-outline py-0 px-2">Open</a>
+                        <a href="{{ url_for('main.download_pdf', analysis_id=a.id) }}" class="btn btn-sm btn-cyber-outline py-0 px-2"><i class="bi bi-file-earmark-pdf"></i></a>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center py-4 text-muted-cyber small">No valid images were analyzed in this batch.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if failed_items %}
+<div class="cyber-card border-danger">
+    <div class="cyber-card-header"><h2 class="cyber-card-title text-danger"><i class="bi bi-exclamation-octagon"></i> Rejected / Failed Files</h2></div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-sm mb-0">
+            <thead><tr><th>Filename</th><th>Validation / Processing Error</th></tr></thead>
+            <tbody>
+                {% for fi in failed_items %}
+                <tr><td class="font-mono small">{{ fi.filename }}</td><td class="small text-danger">{{ fi.error }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

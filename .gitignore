@@ -1,0 +1,32 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & secrets
+.env
+*.secret
+
+# Runtime data & generated reports
+instance/
+uploads/
+outputs/
+comparisons/
+storage/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pdf
+
+# Generated temp files
+temp/
+backups/
+*.log

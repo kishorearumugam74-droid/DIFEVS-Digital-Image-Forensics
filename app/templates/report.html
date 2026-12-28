@@ -1,0 +1,595 @@
+{% extends "base.html" %}
+{% block title %}Report {{ analysis.case_ref }}{% endblock %}
+{% block page_heading %}Forensic Report · {{ analysis.case_ref }}{% endblock %}
+
+{% block content %}
+<!-- Report Header Actions -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="font-mono text-cyan fw-semibold">{{ analysis.case_ref }}</span>
+            {% if analysis.evidence_id %}<span class="badge-soft badge-slate font-mono">{{ analysis.evidence_id }}</span>{% endif %}
+            {% if analysis.report_id %}<span class="badge-soft badge-slate font-mono">{{ analysis.report_id }}</span>{% endif %}
+            {% if case_info %}
+            <a href="{{ url_for('adv.case_detail', case_id=case_info.id) }}" class="badge-soft badge-cyan">
+                <i class="bi bi-briefcase"></i> {{ case_info.case_code }}
+            </a>
+            {% endif %}
+            <span class="badge-soft badge-risk-{{ analysis.risk_level|lower }}">
+                <i class="bi bi-shield-exclamation"></i> {{ analysis.risk_level }} Risk ({{ analysis.indicator_score }}/100)
+            </span>
+            {% if disk_integrity_ok %}
+            <span class="badge-soft badge-risk-low"><i class="bi bi-lock-fill"></i> Storage Hash Verified</span>
+            {% else %}
+            <span class="badge-soft badge-risk-high"><i class="bi bi-exclamation-octagon-fill"></i> Storage Integrity Alert</span>
+            {% endif %}
+        </div>
+        <div class="text-secondary-cyber small mt-1">
+            <strong class="text-white">{{ analysis.original_filename }}</strong> · {{ analysis.image_format }} ·
+            {{ analysis.width }}×{{ analysis.height }} px · {{ analysis.file_size_bytes|format_bytes }} ·
+            Analyzed {{ analysis.created_at|format_ts }} by @{{ analysis.username }}
+        </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('adv.heatmap_view', analysis_id=analysis.id) }}" class="btn btn-sm btn-cyber-outline">
+            <i class="bi bi-fire me-1"></i> Heatmap Studio
+        </a>
+        <a href="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap', download=1) }}" class="btn btn-sm btn-cyber-outline" title="Download Heatmap PNG">
+            <i class="bi bi-download"></i>
+        </a>
+        <a href="{{ url_for('main.verify_evidence', analysis_id=analysis.id) }}" class="btn btn-sm btn-cyber-outline">
+            <i class="bi bi-patch-check me-1"></i> Verify Integrity
+        </a>
+        <a href="{{ url_for('main.download_pdf', analysis_id=analysis.id) }}" class="btn btn-sm btn-cyber">
+            <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF Report
+        </a>
+        <form method="post" action="{{ url_for('main.delete_analysis', analysis_id=analysis.id) }}"
+              data-confirm="Permanently delete report {{ analysis.case_ref }} and all stored forensic images?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm btn-outline-danger">
+                <i class="bi bi-trash3"></i>
+            </button>
+        </form>
+    </div>
+</div>
+
+<!-- Verdict Summary Banner -->
+{% set banner_cls = 'alert-cyber-success' %}
+{% if analysis.risk_level == 'High' %}{% set banner_cls = 'alert-cyber-danger' %}
+{% elif analysis.risk_level in ('Elevated', 'Moderate') %}{% set banner_cls = 'alert-cyber-warning' %}
+{% endif %}
+<div class="alert {{ banner_cls }} d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div>
+        <div class="fw-bold mb-1">Verdict: {{ analysis.verdict }}</div>
+        <div class="small">{{ analysis.summary_notes }}</div>
+    </div>
+    <div class="text-end">
+        <div class="fs-3 fw-bold lh-1">{{ analysis.indicator_score }}<span class="fs-6 fw-normal opacity-75">/100</span></div>
+        <div style="font-size: 0.72rem;" class="text-uppercase opacity-75">Indicator Score</div>
+    </div>
+</div>
+
+<!-- Visual Forensic Evidence Viewer -->
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header flex-wrap">
+        <h2 class="cyber-card-title"><i class="bi bi-eye text-cyan"></i> Visual Forensic Outputs</h2>
+        <ul class="nav forensic-tabs mb-0" id="forensicViewTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-sidebyside" type="button" role="tab">
+                    Side-by-Side
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ela" type="button" role="tab">
+                    ELA Output
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-heatmap" type="button" role="tab">
+                    Suspicious Regions
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-copymove" type="button" role="tab">
+                    Copy-Move Matches ({{ analysis.copymove_clusters }})
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-overlay" type="button" role="tab">
+                    Interactive Overlay
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="cyber-card-body">
+        <div class="tab-content">
+            <!-- Side-by-Side -->
+            <div class="tab-pane fade show active" id="tab-sidebyside" role="tabpanel">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <div class="small fw-semibold text-secondary-cyber mb-2">Original Evidence Image</div>
+                        <div class="preview-frame">
+                            <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='original') }}" alt="Original image">
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="small fw-semibold text-secondary-cyber mb-2">
+                            Error Level Analysis (Quality {{ analysis.analysis_stats.ela.quality_used|default(90) }}%, ×{{ analysis.analysis_stats.ela.scale_factor|default(15) }})
+                        </div>
+                        <div class="preview-frame">
+                            <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='ela') }}" alt="ELA visualization">
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="small fw-semibold text-secondary-cyber mb-2">
+                            Suspicious Region Heatmap ({{ analysis.analysis_stats.ela.suspicious_regions_count|default(0) }} region(s))
+                        </div>
+                        <div class="preview-frame">
+                            <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" alt="Suspicious region heatmap">
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="small fw-semibold text-secondary-cyber mb-2">
+                            OpenCV ORB Copy-Move Matches ({{ analysis.copymove_matches }} paired keypoints)
+                        </div>
+                        <div class="preview-frame">
+                            <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='copymove') }}" alt="Copy-move matches">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ELA Full -->
+            <div class="tab-pane fade" id="tab-ela" role="tabpanel">
+                <div class="preview-frame" style="max-height: 600px;">
+                    <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='ela') }}" alt="ELA full view" style="max-height: 560px;">
+                </div>
+                <p class="small text-secondary-cyber mt-2 mb-0">
+                    Brighter pixels exhibit higher absolute difference after JPEG re-compression at quality {{ analysis.analysis_stats.ela.quality_used|default(90) }}%.
+                    Uniformly compressed images appear relatively even; spliced or re-edited areas sometimes stand out.
+                </p>
+            </div>
+
+            <!-- Heatmap Full -->
+            <div class="tab-pane fade" id="tab-heatmap" role="tabpanel">
+                <div class="preview-frame" style="max-height: 600px;">
+                    <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" alt="Suspicious region heatmap full view" style="max-height: 560px;">
+                </div>
+                {% set regions = analysis.analysis_stats.ela.suspicious_regions|default([]) %}
+                {% if regions %}
+                <div class="table-responsive mt-3">
+                    <table class="table table-cyber table-sm">
+                        <thead>
+                            <tr><th>Region</th><th>Bounding Box (x, y, w, h)</th><th>Area %</th><th>Peak Z-Score</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for r in regions %}
+                            <tr>
+                                <td class="font-mono text-cyan">R{{ loop.index }}</td>
+                                <td class="font-mono small">({{ r.x }}, {{ r.y }}, {{ r.w }}, {{ r.h }})</td>
+                                <td>{{ r.area_pct }}%</td>
+                                <td>{{ r.peak_z }}σ</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="small text-muted-cyber mt-2 mb-0">No localized block-level ELA outlier regions exceeded the 2.2σ visualization threshold.</p>
+                {% endif %}
+            </div>
+
+            <!-- Copy-Move Full -->
+            <div class="tab-pane fade" id="tab-copymove" role="tabpanel">
+                <div class="preview-frame" style="max-height: 600px;">
+                    <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='copymove') }}" alt="Copy-move detection full view" style="max-height: 560px;">
+                </div>
+                {% set cm_clusters = analysis.analysis_stats.copymove.clusters|default([]) %}
+                {% if cm_clusters %}
+                <div class="table-responsive mt-3">
+                    <table class="table table-cyber table-sm">
+                        <thead>
+                            <tr><th>Cluster</th><th>Matched Pairs</th><th>Translation (dx, dy)</th><th>Shift Distance</th><th>Avg Hamming Dist</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for c in cm_clusters %}
+                            <tr>
+                                <td class="font-mono text-cyan">C{{ loop.index }}</td>
+                                <td>{{ c.match_count }}</td>
+                                <td class="font-mono small">({{ c.shift_dx }}px, {{ c.shift_dy }}px)</td>
+                                <td>{{ c.shift_px }} px</td>
+                                <td>{{ c.avg_hamming_dist }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="small text-muted-cyber mt-2 mb-0">
+                    {{ analysis.analysis_stats.copymove.note|default("No geometrically consistent copy-move clusters exceeded the detection threshold.") }}
+                </p>
+                {% endif %}
+            </div>
+
+            <!-- Interactive Overlay Compare -->
+            <div class="tab-pane fade" id="tab-overlay" role="tabpanel">
+                <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="compareLayerSelect" class="form-label mb-0 small">Overlay Layer:</label>
+                        <select id="compareLayerSelect" class="form-select form-select-sm" style="width: auto;">
+                            <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" selected>Suspicious Region Heatmap</option>
+                            <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='ela') }}">ELA Output</option>
+                            <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='copymove') }}">Copy-Move Matches</option>
+                        </select>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 340px;">
+                        <label for="overlayOpacitySlider" class="form-label mb-0 small text-nowrap">Opacity: <strong id="overlayOpacityLabel" class="text-cyan">70%</strong></label>
+                        <input id="overlayOpacitySlider" type="range" class="form-range" min="0" max="100" value="70">
+                    </div>
+                </div>
+                <div class="text-center">
+                    <div class="compare-stage">
+                        <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='original') }}" alt="Base original">
+                        <img id="compareOverlayImg" class="compare-overlay-img"
+                             src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" alt="Forensic overlay">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Evidence Integrity + Indicator Score -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-lg-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-fingerprint text-cyan"></i> Evidence Integrity (SHA-256)</h2>
+                <button type="button" class="btn btn-sm btn-cyber-outline py-0 px-2" data-copy-target="#reportSha256">
+                    <i class="bi bi-clipboard me-1"></i>Copy
+                </button>
+            </div>
+            <div class="cyber-card-body">
+                <div class="small text-muted-cyber mb-1">Computed SHA-256 Digest (raw uploaded bytes)</div>
+                <div id="reportSha256" class="hash-box mb-3">{{ analysis.sha256_hash }}</div>
+
+                <div class="row g-2 small mb-3">
+                    <div class="col-sm-6">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.72rem;">Upload Hash Comparison</div>
+                            {% if analysis.hash_match_status == 'matched' %}
+                            <span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Matched Expected</span>
+                            {% elif analysis.hash_match_status == 'mismatched' %}
+                            <span class="text-danger fw-semibold"><i class="bi bi-x-octagon me-1"></i>Mismatch Detected</span>
+                            {% else %}
+                            <span class="text-secondary-cyber">Not provided at upload</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.72rem;">Disk Storage Integrity</div>
+                            {% if disk_integrity_ok %}
+                            <span class="text-success fw-semibold"><i class="bi bi-shield-check me-1"></i>Verified Unchanged</span>
+                            {% else %}
+                            <span class="text-danger fw-semibold"><i class="bi bi-shield-x me-1"></i>Hash Mismatch / Missing</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                {% if latest_verification %}
+                {% set lv_match = latest_verification.is_match %}
+                <div class="alert {% if lv_match %}alert-cyber-success{% else %}alert-cyber-danger{% endif %} p-3 mb-3">
+                    <div class="d-flex justify-content-between align-items-center gap-2 mb-2 flex-wrap">
+                        <span class="fw-bold small">
+                            <i class="bi {% if lv_match %}bi-patch-check-fill{% else %}bi-x-octagon-fill{% endif %} me-1"></i>
+                            Latest Evidence Integrity Verification — {% if lv_match %}MATCH{% else %}MISMATCH{% endif %}
+                        </span>
+                        <span class="badge-soft {% if lv_match %}badge-risk-low{% else %}badge-risk-high{% endif %}">
+                            {% if lv_match %}MATCH{% else %}MISMATCH{% endif %}
+                        </span>
+                    </div>
+                    <div class="small mb-2" style="font-size: 0.74rem; opacity: 0.9;">
+                        <strong>Case ID:</strong> <span class="font-mono">{{ analysis.case_ref }}</span> ·
+                        <strong>Verified:</strong> {{ latest_verification.created_at|format_ts }} ·
+                        <strong>Method:</strong> {{ latest_verification.method|replace('_', ' ')|title }}
+                        {% if latest_verification.username %}· <strong>By:</strong> @{{ latest_verification.username }}{% endif %}
+                    </div>
+                    {% if latest_verification.notes %}
+                    <div class="small mb-2" style="font-size: 0.74rem; opacity: 0.85;">{{ latest_verification.notes }}</div>
+                    {% endif %}
+                    <div class="small mb-1" style="font-size: 0.7rem;">SHA-256 Baseline Hash</div>
+                    <div class="hash-box py-1 px-2 mb-2" style="font-size: 0.7rem;">{{ latest_verification.stored_hash }}</div>
+                    <div class="small mb-1" style="font-size: 0.7rem;">Submitted Candidate SHA-256 Hash</div>
+                    <div class="hash-box py-1 px-2" style="font-size: 0.7rem; color: {% if lv_match %}#34d399{% else %}#fb7185{% endif %};">{{ latest_verification.submitted_hash }}</div>
+                </div>
+                {% endif %}
+
+                {% if verifications %}
+                <div class="small fw-semibold text-secondary-cyber mb-2">Verification Audit History</div>
+                <div class="table-responsive" style="max-height: 190px;">
+                    <table class="table table-cyber table-sm mb-0" style="font-size: 0.75rem;">
+                        <thead>
+                            <tr>
+                                <th>Date (UTC)</th>
+                                <th>Method</th>
+                                <th>Status</th>
+                                <th>Candidate SHA-256</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for v in verifications %}
+                            <tr>
+                                <td class="text-muted-cyber text-nowrap">{{ v.created_at|format_ts }}</td>
+                                <td class="text-secondary-cyber text-nowrap">{{ v.method|replace('_', ' ')|title }}</td>
+                                <td>
+                                    {% if v.is_match %}
+                                    <span class="badge-soft badge-risk-low" style="font-size: 0.66rem; padding: 2px 8px;">MATCH</span>
+                                    {% else %}
+                                    <span class="badge-soft badge-risk-high" style="font-size: 0.66rem; padding: 2px 8px;">MISMATCH</span>
+                                    {% endif %}
+                                </td>
+                                <td class="font-mono {% if v.is_match %}text-success{% else %}text-danger{% endif %}" title="{{ v.submitted_hash }}">{{ v.submitted_hash[:12] }}…</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-sliders text-cyan"></i> Indicator Score Breakdown</h2>
+                <span class="font-mono small text-cyan">{{ analysis.indicator_score }} / 100 pts</span>
+            </div>
+            <div class="cyber-card-body">
+                <div class="d-flex flex-column gap-3">
+                    {% for ind in analysis.indicators %}
+                    {% set pct = (ind.points / ind.max_points * 100) if ind.max_points else 0 %}
+                    {% set bar_color = '#10b981' %}
+                    {% if ind.status == 'flagged' %}{% set bar_color = '#f43f5e' %}
+                    {% elif ind.status == 'review' %}{% set bar_color = '#f59e0b' %}{% endif %}
+                    <div>
+                        <div class="d-flex justify-content-between align-items-center small mb-1">
+                            <span class="fw-semibold">{{ ind.name }}</span>
+                            <span class="font-mono" style="color: {{ bar_color }};">{{ ind.points }} / {{ ind.max_points }}</span>
+                        </div>
+                        <div class="score-bar-track mb-1">
+                            <div class="score-bar-fill" data-score-pct="{{ pct|round(1) }}" style="background: {{ bar_color }};"></div>
+                        </div>
+                        <div class="text-muted-cyber" style="font-size: 0.76rem;">{{ ind.value }}</div>
+                    </div>
+                    {% endfor %}
+                </div>
+
+                <div class="row g-2 mt-3 pt-3 border-top border-cyber small text-center">
+                    <div class="col-3">
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">ELA Mean</div>
+                        <div class="font-mono fw-semibold">{{ "%.2f"|format(analysis.ela_mean) }}</div>
+                    </div>
+                    <div class="col-3">
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">ELA Ratio</div>
+                        <div class="font-mono fw-semibold">{{ "%.2f"|format(analysis.ela_block_ratio) }}×</div>
+                    </div>
+                    <div class="col-3">
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">ORB KPs</div>
+                        <div class="font-mono fw-semibold">{{ analysis.analysis_stats.copymove.keypoints_detected|default(0) }}</div>
+                    </div>
+                    <div class="col-3">
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">CM Pairs</div>
+                        <div class="font-mono fw-semibold">{{ analysis.copymove_matches }}</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Detailed Findings & Metadata -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-list-check text-cyan"></i> Detailed Analysis Findings</h2>
+                <span class="badge-soft badge-slate">{{ analysis.findings|length }} entries</span>
+            </div>
+            <div class="cyber-card-body">
+                <div class="d-flex flex-column gap-2">
+                    {% for f in analysis.findings %}
+                    {% set f_cls = 'border-cyber' %}
+                    {% set f_icon = 'bi-info-circle text-info' %}
+                    {% if f.severity == 'danger' %}{% set f_icon = 'bi-exclamation-octagon-fill text-danger' %}
+                    {% elif f.severity == 'warning' %}{% set f_icon = 'bi-exclamation-triangle-fill text-warning' %}
+                    {% elif f.severity == 'ok' %}{% set f_icon = 'bi-check-circle-fill text-success' %}{% endif %}
+                    <div class="p-3 rounded bg-surface border {{ f_cls }}">
+                        <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
+                            <span class="fw-semibold small"><i class="bi {{ f_icon }} me-2"></i>{{ f.title }}</span>
+                            <span class="badge-soft badge-slate" style="font-size: 0.68rem;">{{ f.category }}</span>
+                        </div>
+                        <div class="text-secondary-cyber" style="font-size: 0.8rem;">{{ f.detail }}</div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-file-earmark-code text-cyan"></i> Image Properties &amp; Metadata</h2>
+            </div>
+            <div class="cyber-card-body p-0">
+                <div class="table-responsive" style="max-height: 460px;">
+                    <table class="table table-cyber table-sm mb-0">
+                        <thead>
+                            <tr><th>Property / Tag</th><th>Value</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for k, v in (analysis.metadata.file_info or {}).items() %}
+                            <tr>
+                                <td class="text-cyan small fw-medium">{{ k }}</td>
+                                <td class="font-mono small text-break">{{ v }}</td>
+                            </tr>
+                            {% endfor %}
+                            {% if analysis.metadata.gps %}
+                            <tr>
+                                <td class="text-warning small fw-medium">GPS Coordinates</td>
+                                <td class="font-mono small">{{ analysis.metadata.gps }}</td>
+                            </tr>
+                            {% endif %}
+                            {% for k, v in (analysis.metadata.exif or {}).items() %}
+                            <tr>
+                                <td class="text-secondary-cyber small">EXIF: {{ k }}</td>
+                                <td class="font-mono small text-break">{{ v }}</td>
+                            </tr>
+                            {% endfor %}
+                            {% for k, v in (analysis.metadata.png_info or {}).items() %}
+                            <tr>
+                                <td class="text-secondary-cyber small">PNG: {{ k }}</td>
+                                <td class="font-mono small text-break">{{ v }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- JPEG Compression & Spatial Noise Analysis -->
+{% set jp = analysis.analysis_stats.jpeg_compression|default({}) %}
+{% set na = analysis.analysis_stats.noise_analysis|default({}) %}
+{% if jp or na %}
+<div class="row g-3 mb-4">
+    <div class="col-12 col-lg-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-file-zip text-cyan"></i> JPEG Compression Analysis</h2>
+                <span class="badge-soft badge-slate">{{ jp.format|default(analysis.image_format) }}</span>
+            </div>
+            <div class="cyber-card-body small">
+                <div class="row g-2 mb-2 text-center">
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">Est. Quality</div>
+                            <div class="font-mono fw-semibold text-cyan">{% if jp.estimated_quality %}~Q{{ jp.estimated_quality }}{% else %}N/A{% endif %}</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">DCT Comb Ratio</div>
+                            <div class="font-mono fw-semibold">{% if jp.dct_comb_ratio is not none %}{{ "%.2f"|format(jp.dct_comb_ratio) }}{% else %}N/A{% endif %}</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">Subsampling</div>
+                            <div class="fw-semibold" style="font-size: 0.74rem;">{{ jp.subsampling|default("—") }}</div>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-secondary-cyber mb-0" style="font-size: 0.78rem;">{{ jp.note|default("Re-analyze to generate compression metrics.") }}</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-lg-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-soundwave text-cyan"></i> Spatial Noise Consistency</h2>
+                {% if na.anomaly_hint %}
+                <span class="badge-soft badge-risk-moderate">Variance Detected</span>
+                {% else %}
+                <span class="badge-soft badge-risk-low">Consistent</span>
+                {% endif %}
+            </div>
+            <div class="cyber-card-body small">
+                <div class="row g-2 mb-2 text-center">
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">Median Noise σ</div>
+                            <div class="font-mono fw-semibold text-cyan">{% if na.global_median_sigma is not none %}{{ "%.2f"|format(na.global_median_sigma) }}{% else %}N/A{% endif %}</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">Max / Median</div>
+                            <div class="font-mono fw-semibold">{% if na.noise_ratio is not none %}{{ "%.2f"|format(na.noise_ratio) }}×{% else %}N/A{% endif %}</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded bg-surface border border-cyber">
+                            <div class="text-muted-cyber" style="font-size: 0.7rem;">Outlier Blocks</div>
+                            <div class="font-mono fw-semibold">{{ na.outlier_blocks|default(0) }}/{{ na.total_blocks|default(0) }}</div>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-secondary-cyber mb-0" style="font-size: 0.78rem;">{{ na.note|default("Re-analyze to generate noise metrics.") }}</p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Chain of Custody Audit Trail -->
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header">
+        <h2 class="cyber-card-title"><i class="bi bi-link-45deg text-cyan"></i> Chain of Custody History</h2>
+        <span class="badge-soft badge-cyan"><i class="bi bi-lock"></i> Append-Only Immutable Log</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-sm mb-0">
+            <thead>
+                <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Evidence ID</th>
+                    <th>Event</th>
+                    <th>Actor</th>
+                    <th>Description</th>
+                    <th>SHA-256</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ev in custody_events|default([]) %}
+                <tr>
+                    <td class="small text-muted-cyber text-nowrap">{{ ev.created_at|format_ts }}</td>
+                    <td class="font-mono small text-cyan">{{ ev.evidence_id }}</td>
+                    <td class="small fw-semibold">
+                        <span class="badge-soft {% if 'MISMATCH' in ev.event_type %}badge-risk-high{% elif 'MATCH' in ev.event_type %}badge-risk-low{% else %}badge-slate{% endif %}">
+                            {{ ev.event_type|replace('_', ' ')|title }}
+                        </span>
+                    </td>
+                    <td class="small text-secondary-cyber">@{{ ev.actor_username }}</td>
+                    <td class="small text-secondary-cyber">{{ ev.description }}</td>
+                    <td class="font-mono small text-muted-cyber" title="{{ ev.sha256_hash }}">{{ ev.sha256_hash[:12] }}…</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center py-3 text-muted-cyber small">No custody events logged yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Limitations Disclaimer -->
+<div class="cyber-card">
+    <div class="cyber-card-header">
+        <h2 class="cyber-card-title"><i class="bi bi-exclamation-diamond text-warning"></i> Forensic Limitations &amp; Interpretation Notice</h2>
+    </div>
+    <div class="cyber-card-body">
+        <ul class="small text-secondary-cyber mb-0 ps-3">
+            {% for lim in limitations %}
+            <li class="mb-1">{{ lim }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endblock %}

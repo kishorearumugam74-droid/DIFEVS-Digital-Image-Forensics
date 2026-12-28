@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Evidence Verification{% endblock %}
+{% block page_heading %}Evidence Integrity Verification (SHA-256){% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-12 col-xl-7">
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-patch-check text-cyan"></i> Verify Evidence Against Baseline Record</h2>
+            </div>
+            <div class="cyber-card-body">
+                {% if not records %}
+                <div class="text-center py-4 text-muted-cyber">
+                    <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i>
+                    No analyzed evidence records exist yet. Upload and analyze an image first to establish a SHA-256 baseline.
+                    <div class="mt-3">
+                        <a href="{{ url_for('main.analyze') }}" class="btn btn-sm btn-cyber">Analyze Image</a>
+                    </div>
+                </div>
+                {% else %}
+                <form method="post" action="{{ url_for('main.verify_evidence') }}" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div class="mb-3">
+                        <label for="analysis_id" class="form-label">Select Baseline Evidence Record</label>
+                        <select class="form-select" id="analysis_id" name="analysis_id" required>
+                            <option value="">— Choose a case record —</option>
+                            {% for rec in records %}
+                            <option value="{{ rec.id }}" {% if selected_id == rec.id %}selected{% endif %}>
+                                {{ rec.case_ref }} — {{ rec.original_filename }} ({{ rec.image_format }}) · {{ rec.sha256_hash[:12] }}…
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label d-block">Verification Method</label>
+                        <div class="btn-group w-100" role="group">
+                            <input type="radio" class="btn-check" name="verify_mode" id="modeFile" value="file" checked>
+                            <label class="btn btn-cyber-outline" for="modeFile">
+                                <i class="bi bi-file-earmark-arrow-up me-1"></i> Upload Candidate File
+                            </label>
+                            <input type="radio" class="btn-check" name="verify_mode" id="modeHash" value="hash">
+                            <label class="btn btn-cyber-outline" for="modeHash">
+                                <i class="bi bi-hash me-1"></i> Paste SHA-256 Digest
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="verifyFilePanel" class="mb-4">
+                        <label for="candidate_file" class="form-label">Candidate Image File</label>
+                        <input type="file" class="form-control" id="candidate_file" name="candidate_file">
+                        <div class="form-text text-muted-cyber small">
+                            Hashed in memory without overwriting the original stored evidence. Even a single flipped bit produces a completely different SHA-256 digest.
+                        </div>
+                    </div>
+
+                    <div id="verifyHashPanel" class="mb-4 d-none">
+                        <label for="candidate_hash" class="form-label">Candidate SHA-256 Hash</label>
+                        <input type="text" class="form-control font-mono" id="candidate_hash" name="candidate_hash"
+                               maxlength="64" placeholder="Paste 64-character hexadecimal SHA-256 digest">
+                    </div>
+
+                    <button type="submit" class="btn btn-cyber px-4">
+                        <i class="bi bi-shield-check me-2"></i>Run Integrity Check
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if verification_result %}
+        <div class="cyber-card border {% if verification_result.is_match %}border-success{% else %}border-danger{% endif %}">
+            <div class="cyber-card-body">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center"
+                         style="width: 48px; height: 48px; font-size: 1.5rem;
+                         background: {% if verification_result.is_match %}rgba(16,185,129,0.16){% else %}rgba(244,63,94,0.16){% endif %};
+                         color: {% if verification_result.is_match %}#34d399{% else %}#fb7185{% endif %};">
+                        <i class="bi {% if verification_result.is_match %}bi-patch-check-fill{% else %}bi-x-octagon-fill{% endif %}"></i>
+                    </div>
+                    <div>
+                        <h3 class="h5 fw-bold mb-0">
+                            {% if verification_result.is_match %}INTEGRITY VERIFIED — EXACT MATCH{% else %}INTEGRITY ALERT — HASH MISMATCH{% endif %}
+                        </h3>
+                        <div class="small text-secondary-cyber">
+                            Case <span class="font-mono text-cyan">{{ verification_result.record.case_ref }}</span> · {{ verification_result.candidate_label }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <div class="text-muted-cyber small mb-1">Baseline Stored SHA-256</div>
+                    <div class="hash-box">{{ verification_result.stored_hash }}</div>
+                </div>
+                <div class="mb-3">
+                    <div class="text-muted-cyber small mb-1">Submitted Candidate SHA-256</div>
+                    <div class="hash-box" style="color: {% if verification_result.is_match %}#34d399{% else %}#fb7185{% endif %};">
+                        {{ verification_result.submitted_hash }}
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                    <span>
+                        Server disk archive status:
+                        {% if verification_result.disk_ok %}
+                        <strong class="text-success">Verified Intact</strong>
+                        {% else %}
+                        <strong class="text-danger">Mismatch / Missing</strong>
+                        {% endif %}
+                    </span>
+                    <a href="{{ url_for('main.report', analysis_id=verification_result.record.id) }}" class="btn btn-sm btn-cyber-outline">
+                        Open Full Report
+                    </a>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Verification Audit History -->
+    <div class="col-12 col-xl-5">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-journal-check text-cyan"></i> Verification Audit Log</h2>
+            </div>
+            <div class="cyber-card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-cyber table-sm">
+                        <thead>
+                            <tr><th>Case</th><th>Method</th><th>Result</th><th>Checked (UTC)</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for log in recent_logs %}
+                            <tr>
+                                <td class="font-mono small">
+                                    <a href="{{ url_for('main.report', analysis_id=log.analysis_id) }}">{{ log.case_ref }}</a>
+                                </td>
+                                <td class="small text-secondary-cyber">{{ log.method|replace('_', ' ')|title }}</td>
+                                <td>
+                                    {% if log.is_match %}
+                                    <span class="badge-soft badge-risk-low">Match</span>
+                                    {% else %}
+                                    <span class="badge-soft badge-risk-high">Mismatch</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-muted-cyber text-nowrap">{{ log.created_at|format_ts }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="text-center py-4 text-muted-cyber small">No verification checks logged yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

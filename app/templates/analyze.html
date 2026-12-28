@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}Analyze Image{% endblock %}
+{% block page_heading %}Image Upload &amp; Forensic Analysis{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-cloud-arrow-up text-cyan"></i> Submit Evidence Image</h2>
+                <span class="badge-soft badge-cyan">JPG · JPEG · PNG (Max {{ max_mb }} MB)</span>
+            </div>
+            <div class="cyber-card-body">
+                <form id="analyzeForm" method="post" action="{{ url_for('main.analyze') }}" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div id="uploadDropzone" class="dropzone mb-3" role="button" tabindex="0" aria-label="Select or drop an image file">
+                        <div class="dropzone-icon"><i class="bi bi-file-earmark-image"></i></div>
+                        <h3 class="h6 fw-semibold mb-1">Drag &amp; drop an evidence image here, or click to browse</h3>
+                        <p class="text-muted-cyber small mb-0">
+                            Validated by file extension, magic-byte signature, and Pillow decoder. Original bytes are hashed before processing.
+                        </p>
+                        <input type="file" id="evidenceImageInput" name="evidence_image"
+                               accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                               data-max-mb="{{ max_mb }}" class="d-none" required>
+                    </div>
+
+                    <div id="uploadClientError" class="alert alert-cyber-danger d-none py-2 px-3 mb-3"></div>
+
+                    <!-- Live Image Preview -->
+                    <div id="imagePreviewContainer" class="d-none mb-4">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-semibold text-cyan"><i class="bi bi-eye me-1"></i> Uploaded Image Preview</span>
+                            <button id="clearPreviewBtn" type="button" class="btn btn-sm btn-cyber-outline py-0 px-2">
+                                <i class="bi bi-x-lg me-1"></i>Remove
+                            </button>
+                        </div>
+                        <div class="preview-frame mb-2">
+                            <img id="imagePreview" alt="Selected evidence preview">
+                        </div>
+                        <div class="row g-2 small">
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-surface border border-cyber">
+                                    <div class="text-muted-cyber" style="font-size: 0.7rem;">Filename</div>
+                                    <div id="previewFilename" class="fw-medium text-truncate">—</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-surface border border-cyber">
+                                    <div class="text-muted-cyber" style="font-size: 0.7rem;">Size</div>
+                                    <div id="previewSize" class="fw-medium">—</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-surface border border-cyber">
+                                    <div class="text-muted-cyber" style="font-size: 0.7rem;">MIME / Type</div>
+                                    <div id="previewType" class="fw-medium">—</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-surface border border-cyber">
+                                    <div class="text-muted-cyber" style="font-size: 0.7rem;">Dimensions</div>
+                                    <div id="previewDimensions" class="fw-medium">—</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-5">
+                            <label for="expected_hash" class="form-label">
+                                Expected SHA-256 <span class="text-muted-cyber fw-normal">(optional)</span>
+                            </label>
+                            <input type="text" class="form-control font-mono" id="expected_hash" name="expected_hash"
+                                   value="{{ expected_hash|default('') }}"
+                                   placeholder="64-char hex digest"
+                                   maxlength="64" autocomplete="off">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="case_id" class="form-label">Assign to Case <span class="text-muted-cyber fw-normal">(optional)</span></label>
+                            <select class="form-select" id="case_id" name="case_id">
+                                <option value="">— Unassigned —</option>
+                                {% for c in cases|default([]) %}
+                                <option value="{{ c.id }}" {% if selected_case_id == c.id %}selected{% endif %}>{{ c.case_code }} — {{ c.title }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="ela_quality" class="form-label">ELA Quality</label>
+                            <select class="form-select" id="ela_quality" name="ela_quality">
+                                <option value="95">95% (High)</option>
+                                <option value="90" selected>90% (Default)</option>
+                                <option value="85">85% (Balanced)</option>
+                                <option value="80">80% (Strong)</option>
+                                <option value="75">75% (Aggressive)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-cyber px-4 py-2">
+                        <i class="bi bi-cpu me-2"></i>Run Forensic Analysis
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pipeline Summary Side Card -->
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card mb-3">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-layers text-cyan"></i> Analysis Pipeline</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="d-flex flex-column gap-3 small">
+                    <div class="d-flex gap-3">
+                        <i class="bi bi-fingerprint text-cyan fs-5"></i>
+                        <div>
+                            <div class="fw-semibold">SHA-256 Evidence Hashing</div>
+                            <div class="text-secondary-cyber">Computed on untouched raw bytes for chain-of-custody integrity.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-3">
+                        <i class="bi bi-grid-3x3 text-cyan fs-5"></i>
+                        <div>
+                            <div class="fw-semibold">Error Level Analysis (ELA)</div>
+                            <div class="text-secondary-cyber">Measures localized JPEG re-compression error variance and flags outlier blocks.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-3">
+                        <i class="bi bi-bounding-box text-cyan fs-5"></i>
+                        <div>
+                            <div class="fw-semibold">Copy-Move Detection (OpenCV)</div>
+                            <div class="text-secondary-cyber">ORB keypoint matching with spatial exclusion and shift-vector clustering.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-3">
+                        <i class="bi bi-file-earmark-code text-cyan fs-5"></i>
+                        <div>
+                            <div class="fw-semibold">Metadata &amp; Format Inspection</div>
+                            <div class="text-secondary-cyber">EXIF tags, GPS, PNG chunks, editing software signatures, and timestamp drift.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-3">
+                        <i class="bi bi-file-earmark-pdf text-cyan fs-5"></i>
+                        <div>
+                            <div class="fw-semibold">PDF Forensic Report</div>
+                            <div class="text-secondary-cyber">Exports images, quantitative metrics, hashes, findings, and limitations.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="alert alert-cyber-warning small mb-0">
+            <div class="fw-semibold mb-1"><i class="bi bi-info-circle me-1"></i>Forensic Notice</div>
+            Automated forgery detection highlights statistical anomalies and cannot confirm authenticity or tampering with 100% accuracy. Always corroborate results manually.
+        </div>
+    </div>
+</div>
+
+<!-- Processing Overlay -->
+<div id="processingOverlay" class="processing-overlay">
+    <div class="scan-spinner"></div>
+    <h2 class="h5 fw-bold mb-0">Running Forensic Analysis Pipeline…</h2>
+    <p class="text-secondary-cyber small mb-0">Computing SHA-256 hash, ELA heatmap, ORB copy-move matches, and EXIF extraction.</p>
+</div>
+{% endblock %}

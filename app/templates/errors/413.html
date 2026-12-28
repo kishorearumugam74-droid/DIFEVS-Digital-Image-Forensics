@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}413 File Too Large{% endblock %}
+{% block page_heading %}Upload Limit Exceeded{% endblock %}
+{% block content %}
+<div class="cyber-card text-center py-5 px-3 mx-auto" style="max-width: 520px;">
+    <i class="bi bi-file-earmark-excel text-warning display-4 mb-3 d-block"></i>
+    <h2 class="h4 fw-bold">413 — File Too Large</h2>
+    <p class="text-secondary-cyber small mb-4">Uploaded image exceeds the maximum permitted size of {{ max_mb|default(16) }} MB.</p>
+    <a href="{{ url_for('main.analyze') }}" class="btn btn-cyber">Upload Smaller Image</a>
+</div>
+{% endblock %}
+{% block guest_content %}
+<div class="auth-wrapper">
+    <div class="auth-card text-center">
+        <h2 class="h4 fw-bold">413 — File Too Large</h2>
+        <p class="text-secondary-cyber small mb-4">File exceeds maximum upload limit.</p>
+        <a href="{{ url_for('auth.login') }}" class="btn btn-cyber">Back</a>
+    </div>
+</div>
+{% endblock %}

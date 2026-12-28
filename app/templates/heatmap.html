@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Heatmap · {{ analysis.case_ref }}{% endblock %}
+{% block page_heading %}Suspicious Region Heatmap · {{ analysis.case_ref }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="small text-secondary-cyber">
+        <span class="font-mono text-cyan fw-semibold">{{ analysis.evidence_id or analysis.case_ref }}</span> · {{ analysis.original_filename }}
+        ({{ analysis.image_format }}, {{ analysis.width }}×{{ analysis.height }} px)
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap', download=1) }}" class="btn btn-sm btn-cyber">
+            <i class="bi bi-download me-1"></i>Download Heatmap PNG
+        </a>
+        <a href="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='ela', download=1) }}" class="btn btn-sm btn-cyber-outline">
+            <i class="bi bi-download me-1"></i>Download ELA PNG
+        </a>
+        <a href="{{ url_for('main.report', analysis_id=analysis.id) }}" class="btn btn-sm btn-cyber-outline">Back to Full Report</a>
+    </div>
+</div>
+
+<div class="alert alert-cyber-warning small mb-4">
+    <i class="bi bi-info-circle me-1"></i>
+    <strong>Interpretation Notice:</strong> Suspicious region heatmaps highlight localized Error Level Analysis (ELA) statistical anomalies (blocks exceeding 2.2σ above the image median). High-contrast edges, text overlays, or re-compressed social media images can produce bright heatmap regions. <strong>Heatmaps indicate anomalies — NOT confirmed forgery.</strong>
+</div>
+
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header"><h2 class="cyber-card-title"><i class="bi bi-fire text-cyan"></i> Original vs Suspicious Region Heatmap</h2></div>
+    <div class="cyber-card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <div class="small fw-semibold text-secondary-cyber mb-2">Original Evidence Image</div>
+                <div class="preview-frame"><img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='original') }}" alt="Original"></div>
+            </div>
+            <div class="col-md-6">
+                <div class="small fw-semibold text-secondary-cyber mb-2">INFERNO Anomaly Heatmap Overlay</div>
+                <div class="preview-frame"><img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" alt="Heatmap"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header"><h2 class="cyber-card-title"><i class="bi bi-sliders text-cyan"></i> Interactive Overlay Inspector</h2></div>
+    <div class="cyber-card-body">
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+            <select id="compareLayerSelect" class="form-select form-select-sm" style="width: auto;">
+                <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" selected>Anomaly Heatmap</option>
+                <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='ela') }}">ELA Output</option>
+                <option value="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='copymove') }}">Copy-Move Matches</option>
+            </select>
+            <div class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 340px;">
+                <label for="overlayOpacitySlider" class="form-label mb-0 small text-nowrap">Opacity: <strong id="overlayOpacityLabel" class="text-cyan">70%</strong></label>
+                <input id="overlayOpacitySlider" type="range" class="form-range" min="0" max="100" value="70">
+            </div>
+        </div>
+        <div class="text-center">
+            <div class="compare-stage">
+                <img src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='original') }}" alt="Original base">
+                <img id="compareOverlayImg" class="compare-overlay-img" src="{{ url_for('main.serve_media', analysis_id=analysis.id, kind='heatmap') }}" alt="Overlay">
+            </div>
+        </div>
+    </div>
+</div>
+
+{% set regions = analysis.analysis_stats.ela.suspicious_regions|default([]) %}
+<div class="cyber-card">
+    <div class="cyber-card-header"><h2 class="cyber-card-title"><i class="bi bi-bounding-box text-cyan"></i> Highlighted Outlier Regions ({{ regions|length }})</h2></div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-sm mb-0">
+            <thead><tr><th>Region</th><th>Bounding Box (x, y, w, h)</th><th>Area %</th><th>Peak Z-Score</th></tr></thead>
+            <tbody>
+                {% for r in regions %}
+                <tr><td class="font-mono text-cyan">R{{ loop.index }}</td><td class="font-mono small">({{ r.x }}, {{ r.y }}, {{ r.w }}, {{ r.h }})</td><td>{{ r.area_pct }}%</td><td>{{ r.peak_z }}σ</td></tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center py-3 text-muted-cyber small">No localized block outliers exceeded the 2.2σ anomaly threshold.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

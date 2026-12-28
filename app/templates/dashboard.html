@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_heading %}Forensic Operations Dashboard{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <div class="text-secondary-cyber small">
+            Welcome back, <strong class="text-white">{{ g.user.full_name or g.user.username }}</strong>
+            {% if is_admin %}· Viewing global system telemetry{% else %}· Viewing your evidence workspace{% endif %}
+        </div>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('main.verify_evidence') }}" class="btn btn-sm btn-cyber-outline">
+            <i class="bi bi-patch-check me-1"></i> Verify Hash
+        </a>
+        <a href="{{ url_for('main.history') }}" class="btn btn-sm btn-cyber-outline">
+            <i class="bi bi-journal-text me-1"></i> View History
+        </a>
+    </div>
+</div>
+
+<!-- KPI Metric Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #22d3ee;">
+            <div class="kpi-label">Analyzed Images</div>
+            <div class="kpi-value">{{ kpis.total }}</div>
+            <div class="kpi-sub">Avg score {{ kpis.avg_score }}/100</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #f43f5e;">
+            <div class="kpi-label">Suspicious</div>
+            <div class="kpi-value">{{ kpis.suspicious }}</div>
+            <div class="kpi-sub">Elevated / High risk</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #10b981;">
+            <div class="kpi-label">Verified Evidence</div>
+            <div class="kpi-value">{{ kpis.verified_count }}</div>
+            <div class="kpi-sub">{{ kpis.hash_mismatched }} upload mismatch</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #f59e0b;">
+            <div class="kpi-label">Cases</div>
+            <div class="kpi-value">{{ kpis.total_cases }}</div>
+            <div class="kpi-sub"><a href="{{ url_for('adv.cases_list') }}">Open cases</a></div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #38bdf8;">
+            <div class="kpi-label">Comparisons</div>
+            <div class="kpi-value">{{ kpis.total_comparisons }}</div>
+            <div class="kpi-sub"><a href="{{ url_for('adv.compare_images') }}">Compare</a></div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-2">
+        <div class="kpi-card" style="--kpi-accent: #818cf8;">
+            <div class="kpi-label">{% if is_admin %}Registered Users{% else %}Clean Baseline{% endif %}</div>
+            <div class="kpi-value">{% if is_admin %}{{ total_users }}{% else %}{{ kpis.clean }}{% endif %}</div>
+            <div class="kpi-sub">{% if is_admin %}Active accounts{% else %}Low / Moderate{% endif %}</div>
+        </div>
+    </div>
+</div>
+
+<!-- Charts Row 1 -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-xl-7">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-graph-up text-cyan"></i> 14-Day Analysis Activity</h2>
+                <span class="badge-soft badge-slate">Live SQLite</span>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container">
+                    <canvas id="trendChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-pie-chart text-cyan"></i> Risk Breakdown</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container">
+                    <canvas id="riskChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-2">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-bar-chart text-cyan"></i> Formats</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container">
+                    <canvas id="formatChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Charts Row 2: Monthly Analysis & Case Status -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-calendar3 text-cyan"></i> Monthly Analysis Volume (6 Months)</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container-sm">
+                    <canvas id="monthlyChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-briefcase text-cyan"></i> Case Status Overview</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container-sm">
+                    <canvas id="caseStatusChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Recent Analyses & Activity Feed -->
+<div class="row g-3">
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-clock-history text-cyan"></i> Recent Forensic Analyses</h2>
+                <a href="{{ url_for('main.history') }}" class="small fw-semibold">View all <i class="bi bi-arrow-right"></i></a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-cyber table-hover">
+                    <thead>
+                        <tr>
+                            <th>Case Ref</th>
+                            <th>Image File</th>
+                            <th>Dimensions</th>
+                            <th>Score</th>
+                            <th>Risk Level</th>
+                            <th>Date (UTC)</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in recent_analyses %}
+                        <tr>
+                            <td class="font-mono small text-cyan">{{ row.case_ref }}</td>
+                            <td>
+                                <div class="fw-medium text-truncate" style="max-width: 190px;" title="{{ row.original_filename }}">{{ row.original_filename }}</div>
+                                <div class="text-muted-cyber" style="font-size: 0.72rem;">{{ row.image_format }}{% if is_admin %} · @{{ row.username }}{% endif %}</div>
+                            </td>
+                            <td class="small text-secondary-cyber">{{ row.width }}×{{ row.height }}</td>
+                            <td class="fw-semibold">{{ row.indicator_score }}/100</td>
+                            <td>
+                                <span class="badge-soft badge-risk-{{ row.risk_level|lower }}">
+                                    {{ row.risk_level }}
+                                </span>
+                            </td>
+                            <td class="small text-muted-cyber text-nowrap">{{ row.created_at|format_ts }}</td>
+                            <td class="text-end">
+                                <a href="{{ url_for('main.report', analysis_id=row.id) }}" class="btn btn-sm btn-cyber-outline py-1 px-2">
+                                    Report
+                                </a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="7" class="text-center py-5 text-muted-cyber">
+                                <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i>
+                                No images have been analyzed yet.<br>
+                                <a href="{{ url_for('main.analyze') }}" class="btn btn-sm btn-cyber mt-3">
+                                    <i class="bi bi-cloud-arrow-up me-1"></i> Upload First Evidence Image
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card mb-3">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-link-45deg text-cyan"></i> Recent Evidence Custody</h2>
+                <a href="{{ url_for('adv.custody_log') }}" class="small fw-semibold">Ledger</a>
+            </div>
+            <div class="cyber-card-body">
+                {% for ev in recent_custody[:5] %}
+                <div class="activity-item">
+                    <span class="activity-dot" style="background: {% if 'MISMATCH' in ev.event_type %}#f43f5e{% elif 'MATCH' in ev.event_type %}#10b981{% else %}#22d3ee{% endif %};"></span>
+                    <div class="min-w-0 flex-grow-1">
+                        <div class="small fw-semibold">{{ ev.event_type|replace('_', ' ')|title }} · <span class="font-mono text-cyan">{{ ev.evidence_id }}</span></div>
+                        <div class="text-secondary-cyber" style="font-size: 0.76rem;">{{ ev.description }}</div>
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">{{ ev.created_at|format_ts }} · @{{ ev.actor_username }}</div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-center py-3 text-muted-cyber small">No custody events logged yet.</div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-activity text-cyan"></i> Recent Activity</h2>
+            </div>
+            <div class="cyber-card-body">
+                {% for act in recent_activities[:5] %}
+                <div class="activity-item">
+                    <span class="activity-dot" style="background: {% if 'MISMATCH' in act.action or 'FAILED' in act.action %}#f43f5e{% elif 'DELETE' in act.action %}#f59e0b{% elif 'VERIFIED' in act.action %}#10b981{% else %}#22d3ee{% endif %};"></span>
+                    <div class="min-w-0 flex-grow-1">
+                        <div class="small fw-semibold">{{ act.action|replace('_', ' ')|title }}</div>
+                        <div class="text-secondary-cyber" style="font-size: 0.78rem;">{{ act.details }}</div>
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">
+                            {{ act.created_at|format_ts }}{% if act.username %} · @{{ act.username }}{% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-center py-4 text-muted-cyber small">No recorded activity yet.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Chart payload passed as inert JSON for strict CSP compliance -->
+<script type="application/json" id="chartDataPayload">{{ chart_data|tojson }}</script>
+{% endblock %}

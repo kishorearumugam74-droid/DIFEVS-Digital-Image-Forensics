@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Admin Console{% endblock %}
+{% block page_heading %}Administrator Control Console{% endblock %}
+
+{% block content %}
+<!-- System KPI Row -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-xl-3">
+        <div class="kpi-card" style="--kpi-accent: #22d3ee;">
+            <div class="kpi-label">Registered Users</div>
+            <div class="kpi-value">{{ stats.total_users }}</div>
+            <div class="kpi-sub">{{ stats.active_users }} active · {{ stats.admin_users }} admin</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="kpi-card" style="--kpi-accent: #38bdf8;">
+            <div class="kpi-label">Total Analyses</div>
+            <div class="kpi-value">{{ stats.total_analyses }}</div>
+            <div class="kpi-sub">{{ stats.total_bytes|format_bytes }} total evidence</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="kpi-card" style="--kpi-accent: #f43f5e;">
+            <div class="kpi-label">Suspicious Cases</div>
+            <div class="kpi-value">{{ stats.suspicious_analyses }}</div>
+            <div class="kpi-sub">Elevated / High indicator score</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="kpi-card" style="--kpi-accent: #10b981;">
+            <div class="kpi-label">Integrity &amp; Cases</div>
+            <div class="kpi-value">{{ stats.total_verifications }}</div>
+            <div class="kpi-sub">{{ stats.total_cases|default(0) }} cases · {{ stats.total_custody|default(0) }} custody · {{ stats.total_batches|default(0) }} batches</div>
+        </div>
+    </div>
+</div>
+
+<!-- System Charts -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-activity text-cyan"></i> Global Analysis Volume (14 Days)</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container-sm">
+                    <canvas id="trendChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-pie-chart text-cyan"></i> Global Risk Distribution</h2>
+            </div>
+            <div class="cyber-card-body">
+                <div class="chart-container-sm">
+                    <canvas id="riskChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Registered Users Management -->
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header">
+        <h2 class="cyber-card-title"><i class="bi bi-people text-cyan"></i> Registered Accounts</h2>
+        <span class="badge-soft badge-slate">{{ users|length }} accounts</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-hover">
+            <thead>
+                <tr>
+                    <th>User</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Analyses</th>
+                    <th>Last Login (UTC)</th>
+                    <th class="text-end">Controls</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in users %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold">{{ u.full_name or u.username }}</div>
+                        <div class="font-mono small text-muted-cyber">@{{ u.username }}</div>
+                    </td>
+                    <td class="small text-secondary-cyber">{{ u.email }}</td>
+                    <td>
+                        <span class="badge-soft {% if u.role == 'admin' %}badge-cyan{% else %}badge-slate{% endif %} text-uppercase">
+                            {{ u.role }}
+                        </span>
+                    </td>
+                    <td>
+                        {% if u.is_active %}
+                        <span class="badge-soft badge-risk-low">Active</span>
+                        {% else %}
+                        <span class="badge-soft badge-risk-high">Deactivated</span>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        {{ u.analysis_count }}
+                        {% if u.suspicious_count %}<span class="text-danger">({{ u.suspicious_count }} flagged)</span>{% endif %}
+                    </td>
+                    <td class="small text-muted-cyber text-nowrap">{{ u.last_login_at|format_ts }}</td>
+                    <td class="text-end text-nowrap">
+                        {% if u.id != g.user.id %}
+                        <form method="post" action="{{ url_for('main.toggle_user_role', user_id=u.id) }}" class="d-inline"
+                              data-confirm="Change role for @{{ u.username }}?">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-cyber-outline py-1 px-2">
+                                {% if u.role == 'admin' %}Demote{% else %}Make Admin{% endif %}
+                            </button>
+                        </form>
+                        <form method="post" action="{{ url_for('main.toggle_user_active', user_id=u.id) }}" class="d-inline ms-1"
+                              data-confirm="{% if u.is_active %}Deactivate{% else %}Reactivate{% endif %} @{{ u.username }}?">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm {% if u.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %} py-1 px-2">
+                                {% if u.is_active %}Disable{% else %}Enable{% endif %}
+                            </button>
+                        </form>
+                        {% else %}
+                        <span class="small text-muted-cyber">Current session</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- All Records Management & System Audit Log -->
+<div class="row g-3">
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header flex-wrap gap-2">
+                <h2 class="cyber-card-title"><i class="bi bi-folder2-open text-cyan"></i> Manage Analysis Records</h2>
+                <form method="get" action="{{ url_for('main.admin_dashboard') }}" class="d-flex gap-2">
+                    <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Filter case, file, user…" style="width: 210px;">
+                    <button type="submit" class="btn btn-sm btn-cyber-outline"><i class="bi bi-search"></i></button>
+                </form>
+            </div>
+            <div class="table-responsive" style="max-height: 430px;">
+                <table class="table table-cyber table-sm table-hover">
+                    <thead>
+                        <tr><th>Case</th><th>Filename</th><th>Owner</th><th>Score / Risk</th><th>Date</th><th class="text-end">Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for rec in analyses %}
+                        <tr>
+                            <td class="font-mono small text-cyan">{{ rec.case_ref }}</td>
+                            <td class="small text-truncate" style="max-width: 170px;" title="{{ rec.original_filename }}">{{ rec.original_filename }}</td>
+                            <td class="small text-muted-cyber">@{{ rec.username }}</td>
+                            <td class="small">
+                                <span class="fw-semibold">{{ rec.indicator_score }}</span>
+                                <span class="badge-soft badge-risk-{{ rec.risk_level|lower }} ms-1">{{ rec.risk_level }}</span>
+                            </td>
+                            <td class="small text-muted-cyber text-nowrap">{{ rec.created_at|format_ts }}</td>
+                            <td class="text-end text-nowrap">
+                                <a href="{{ url_for('main.report', analysis_id=rec.id) }}" class="btn btn-sm btn-cyber-outline py-0 px-2"><i class="bi bi-eye"></i></a>
+                                <form method="post" action="{{ url_for('main.delete_analysis', analysis_id=rec.id) }}" class="d-inline"
+                                      data-confirm="Permanently delete {{ rec.case_ref }}?">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="return_to" value="admin">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="bi bi-trash3"></i></button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center py-4 text-muted-cyber small">No records found.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-terminal text-cyan"></i> System Audit Log</h2>
+            </div>
+            <div class="cyber-card-body" style="max-height: 430px; overflow-y: auto;">
+                {% for act in activity_logs %}
+                <div class="activity-item">
+                    <span class="activity-dot" style="background: {% if 'MISMATCH' in act.action or 'FAILED' in act.action %}#f43f5e{% elif 'DELETE' in act.action %}#f59e0b{% elif 'VERIFIED' in act.action %}#10b981{% else %}#22d3ee{% endif %};"></span>
+                    <div class="min-w-0">
+                        <div class="small fw-semibold">{{ act.action|replace('_', ' ')|title }}</div>
+                        <div class="text-secondary-cyber" style="font-size: 0.76rem;">{{ act.details }}</div>
+                        <div class="text-muted-cyber" style="font-size: 0.7rem;">
+                            {{ act.created_at|format_ts }}{% if act.username %} · @{{ act.username }}{% endif %}{% if act.ip_address %} · {{ act.ip_address }}{% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-center py-4 text-muted-cyber small">Audit log is empty.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="application/json" id="chartDataPayload">{{ chart_data|tojson }}</script>
+{% endblock %}

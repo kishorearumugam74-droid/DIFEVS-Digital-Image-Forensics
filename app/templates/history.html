@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}Analysis History{% endblock %}
+{% block page_heading %}Forensic Analysis History{% endblock %}
+
+{% block content %}
+<!-- Search & Filter Bar -->
+<div class="cyber-card mb-4">
+    <div class="cyber-card-body">
+        <form method="get" action="{{ url_for('main.history') }}" class="row g-2 align-items-end">
+            <div class="col-12 col-md-3">
+                <label for="q" class="form-label">Search</label>
+                <input type="text" class="form-control form-control-sm" id="q" name="q" value="{{ filters.q }}"
+                       placeholder="Filename, Case/Evidence ID, SHA-256…">
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="risk" class="form-label">Risk Level</label>
+                <select class="form-select form-select-sm" id="risk" name="risk">
+                    <option value="">All Levels</option>
+                    {% for r in ('Low', 'Moderate', 'Elevated', 'High') %}
+                    <option value="{{ r }}" {% if filters.risk == r %}selected{% endif %}>{{ r }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="verify_status" class="form-label">Verification</label>
+                <select class="form-select form-select-sm" id="verify_status" name="verify_status">
+                    <option value="">All</option>
+                    <option value="matched" {% if filters.verify_status == 'matched' %}selected{% endif %}>MATCH</option>
+                    <option value="mismatched" {% if filters.verify_status == 'mismatched' %}selected{% endif %}>MISMATCH</option>
+                    <option value="unverified" {% if filters.verify_status == 'unverified' %}selected{% endif %}>Unverified</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="status" class="form-label">Indicators</label>
+                <select class="form-select form-select-sm" id="status" name="status">
+                    <option value="">All Results</option>
+                    <option value="suspicious" {% if filters.status == 'suspicious' %}selected{% endif %}>Suspicious Only</option>
+                    <option value="clear" {% if filters.status == 'clear' %}selected{% endif %}>Low / Moderate</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-1">
+                <label for="format" class="form-label">Format</label>
+                <select class="form-select form-select-sm" id="format" name="format">
+                    <option value="">All</option>
+                    <option value="JPEG" {% if filters.format == 'JPEG' %}selected{% endif %}>JPEG</option>
+                    <option value="PNG" {% if filters.format == 'PNG' %}selected{% endif %}>PNG</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="case_status" class="form-label">Case Status</label>
+                <select class="form-select form-select-sm" id="case_status" name="case_status">
+                    <option value="">Any</option>
+                    {% for cs in ('Open', 'In Review', 'Closed', 'Archived') %}
+                    <option value="{{ cs }}" {% if filters.case_status == cs %}selected{% endif %}>{{ cs }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="date_from" class="form-label">From Date</label>
+                <input type="date" class="form-control form-control-sm" id="date_from" name="date_from" value="{{ filters.date_from }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="date_to" class="form-label">To Date</label>
+                <input type="date" class="form-control form-control-sm" id="date_to" name="date_to" value="{{ filters.date_to }}">
+            </div>
+            {% if is_admin %}
+            <div class="col-6 col-md-2">
+                <label for="user" class="form-label">User</label>
+                <input type="text" class="form-control form-control-sm" id="user" name="user" value="{{ filters.user }}" placeholder="Username">
+            </div>
+            {% endif %}
+            <div class="col-6 col-md-2">
+                <label for="sort" class="form-label">Sort By</label>
+                <select class="form-select form-select-sm" id="sort" name="sort">
+                    <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest First</option>
+                    <option value="oldest" {% if filters.sort == 'oldest' %}selected{% endif %}>Oldest First</option>
+                    <option value="score_desc" {% if filters.sort == 'score_desc' %}selected{% endif %}>Highest Score</option>
+                    <option value="score_asc" {% if filters.sort == 'score_asc' %}selected{% endif %}>Lowest Score</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-sm btn-cyber flex-grow-1"><i class="bi bi-funnel me-1"></i>Apply</button>
+                <a href="{{ url_for('main.history') }}" class="btn btn-sm btn-cyber-outline" title="Reset"><i class="bi bi-x-lg"></i></a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Results Table -->
+<div class="cyber-card">
+    <div class="cyber-card-header">
+        <h2 class="cyber-card-title"><i class="bi bi-table text-cyan"></i> Saved Evidence Records</h2>
+        <span class="badge-soft badge-slate">{{ total_count }} record{{ '' if total_count == 1 else 's' }}</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-hover">
+            <thead>
+                <tr>
+                    <th>Case Ref</th>
+                    <th>Filename</th>
+                    <th>Format / Size</th>
+                    <th>SHA-256</th>
+                    <th>Copy-Move</th>
+                    <th>Score</th>
+                    <th>Risk</th>
+                    <th>Analyzed (UTC)</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td class="font-mono small text-cyan">
+                        {{ row.case_ref }}
+                        {% if row.evidence_id %}<div class="text-muted-cyber" style="font-size: 0.68rem;">{{ row.evidence_id }}</div>{% endif %}
+                        {% if row.case_code %}<span class="badge-soft badge-slate mt-1" style="font-size: 0.64rem; padding: 1px 6px;">{{ row.case_code }}</span>{% endif %}
+                    </td>
+                    <td>
+                        <div class="fw-medium text-truncate" style="max-width: 190px;" title="{{ row.original_filename }}">
+                            {{ row.original_filename }}
+                        </div>
+                        {% if is_admin %}
+                        <div class="text-muted-cyber" style="font-size: 0.72rem;">@{{ row.username }}</div>
+                        {% endif %}
+                    </td>
+                    <td class="small text-secondary-cyber">
+                        {{ row.image_format }} · {{ row.width }}×{{ row.height }}<br>
+                        <span class="text-muted-cyber">{{ row.file_size_bytes|format_bytes }}</span>
+                    </td>
+                    <td class="font-mono small text-muted-cyber" title="{{ row.sha256_hash }}">
+                        {{ row.sha256_hash[:12] }}…
+                        {% if row.latest_verify_match == 1 %}
+                        <span class="badge-soft badge-risk-low ms-1" style="font-size: 0.62rem; padding: 1px 6px;">MATCH</span>
+                        {% elif row.latest_verify_match == 0 %}
+                        <span class="badge-soft badge-risk-high ms-1" style="font-size: 0.62rem; padding: 1px 6px;">MISMATCH</span>
+                        {% elif row.hash_match_status == 'matched' %}
+                        <i class="bi bi-patch-check-fill text-success ms-1" title="Upload hash matched"></i>
+                        {% elif row.hash_match_status == 'mismatched' %}
+                        <i class="bi bi-exclamation-octagon-fill text-danger ms-1" title="Upload hash mismatch"></i>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        {% if row.copymove_clusters > 0 %}
+                        <span class="text-warning fw-semibold">{{ row.copymove_clusters }} cluster(s)</span>
+                        {% else %}
+                        <span class="text-muted-cyber">None</span>
+                        {% endif %}
+                    </td>
+                    <td class="fw-semibold">{{ row.indicator_score }}/100</td>
+                    <td><span class="badge-soft badge-risk-{{ row.risk_level|lower }}">{{ row.risk_level }}</span></td>
+                    <td class="small text-muted-cyber text-nowrap">{{ row.created_at|format_ts }}</td>
+                    <td class="text-end text-nowrap">
+                        <a href="{{ url_for('main.report', analysis_id=row.id) }}" class="btn btn-sm btn-cyber-outline py-1 px-2" title="View report">
+                            <i class="bi bi-eye"></i>
+                        </a>
+                        <a href="{{ url_for('main.download_pdf', analysis_id=row.id) }}" class="btn btn-sm btn-cyber-outline py-1 px-2" title="Download PDF">
+                            <i class="bi bi-file-earmark-pdf"></i>
+                        </a>
+                        <form method="post" action="{{ url_for('main.delete_analysis', analysis_id=row.id) }}" class="d-inline"
+                              data-confirm="Delete analysis record {{ row.case_ref }}?">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger py-1 px-2" title="Delete record">
+                                <i class="bi bi-trash3"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="9" class="text-center py-5 text-muted-cyber">
+                        <i class="bi bi-search fs-2 d-block mb-2 opacity-50"></i>
+                        No analysis records matched your current filters.
+                        <div class="mt-3">
+                            <a href="{{ url_for('main.history') }}" class="btn btn-sm btn-cyber-outline">Reset Filters</a>
+                            <a href="{{ url_for('main.analyze') }}" class="btn btn-sm btn-cyber ms-2">Analyze Image</a>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if total_pages > 1 %}
+    <div class="cyber-card-body border-top border-cyber d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="small text-muted-cyber">Page {{ page }} of {{ total_pages }}</span>
+        <nav aria-label="History pagination">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+                    <a class="page-link" href="{{ url_for('main.history', page=page-1, **filters) }}">Previous</a>
+                </li>
+                {% for p in range(1, total_pages + 1) %}
+                    {% if p == page or (p >= page - 2 and p <= page + 2) or p == 1 or p == total_pages %}
+                    <li class="page-item {% if p == page %}active{% endif %}">
+                        <a class="page-link" href="{{ url_for('main.history', page=p, **filters) }}">{{ p }}</a>
+                    </li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+                    <a class="page-link" href="{{ url_for('main.history', page=page+1, **filters) }}">Next</a>
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Register{% endblock %}
+{% block guest_content %}
+<div class="auth-wrapper">
+    <div class="auth-card" style="max-width: 500px;">
+        <div class="text-center mb-4">
+            <div class="brand-shield mx-auto mb-3" style="width: 50px; height: 50px; font-size: 1.5rem;">
+                <i class="bi bi-person-plus"></i>
+            </div>
+            <h1 class="h4 fw-bold mb-1">Create Analyst Account</h1>
+            <p class="text-secondary-cyber small mb-0">Register for secure access to forensic analysis tools</p>
+        </div>
+
+        {% if is_first_user %}
+        <div class="alert alert-cyber-info py-2 px-3 mb-3 small d-flex gap-2 align-items-start">
+            <i class="bi bi-shield-lock mt-1"></i>
+            <span><strong>Initial Setup:</strong> No accounts exist yet. The first registered user will automatically be granted <strong>Administrator</strong> privileges.</span>
+        </div>
+        {% endif %}
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    {% set alert_cls = 'alert-cyber-info' %}
+                    {% if category == 'success' %}{% set alert_cls = 'alert-cyber-success' %}
+                    {% elif category == 'danger' %}{% set alert_cls = 'alert-cyber-danger' %}
+                    {% elif category == 'warning' %}{% set alert_cls = 'alert-cyber-warning' %}
+                    {% endif %}
+                    <div class="alert {{ alert_cls }} py-2 px-3 mb-3 small">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <form method="post" action="{{ url_for('auth.register') }}" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label for="username" class="form-label">Username</label>
+                    <input type="text" class="form-control" id="username" name="username"
+                           value="{{ form_data.username|default('') }}" placeholder="j_analyst" required>
+                </div>
+                <div class="col-md-6">
+                    <label for="full_name" class="form-label">Full Name</label>
+                    <input type="text" class="form-control" id="full_name" name="full_name"
+                           value="{{ form_data.full_name|default('') }}" placeholder="Jane Doe">
+                </div>
+                <div class="col-12">
+                    <label for="email" class="form-label">Email Address</label>
+                    <input type="email" class="form-control" id="email" name="email"
+                           value="{{ form_data.email|default('') }}" placeholder="jane@forensics.local" required>
+                </div>
+                <div class="col-md-6">
+                    <label for="password" class="form-label">Password</label>
+                    <input type="password" class="form-control" id="password" name="password"
+                           placeholder="Min 8 chars, letter + digit" required>
+                </div>
+                <div class="col-md-6">
+                    <label for="confirm_password" class="form-label">Confirm Password</label>
+                    <input type="password" class="form-control" id="confirm_password" name="confirm_password"
+                           placeholder="Repeat password" required>
+                </div>
+            </div>
+
+            <div class="text-muted-cyber mt-2 mb-4" style="font-size: 0.76rem;">
+                Passwords are stored using strong adaptive cryptographic hashing (scrypt/PBKDF2 via Werkzeug).
+            </div>
+
+            <button type="submit" class="btn btn-cyber w-100 py-2">
+                <i class="bi bi-shield-plus me-2"></i>Register Account
+            </button>
+        </form>
+
+        <div class="text-center mt-4 pt-3 border-top border-cyber">
+            <span class="text-muted-cyber small">Already registered?</span>
+            <a href="{{ url_for('auth.login') }}" class="small fw-semibold ms-1">Sign In</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

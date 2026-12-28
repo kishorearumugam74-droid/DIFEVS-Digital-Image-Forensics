@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Side-by-Side Comparison{% endblock %}
+{% block page_heading %}Side-by-Side Image Comparison{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-layout-split text-cyan"></i> Compare Original vs Suspected Image</h2>
+                <span class="badge-soft badge-slate">Optional Tool</span>
+            </div>
+            <div class="cyber-card-body">
+                <p class="small text-secondary-cyber mb-3">
+                    Upload a reference original image alongside a suspected copy to inspect exact SHA-256 differences, metadata changes, dimensions, SSIM/PSNR similarity, and a pixel difference heatmap.
+                    <em>An original reference is never required for single-image forensic analysis.</em>
+                </p>
+                <form method="post" action="{{ url_for('adv.compare_images') }}" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="mb-3">
+                        <label for="original_image" class="form-label">Original Reference Image (JPG/JPEG/PNG)</label>
+                        <input type="file" class="form-control" id="original_image" name="original_image" accept=".jpg,.jpeg,.png" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="suspected_image" class="form-label">Suspected / Modified Image (JPG/JPEG/PNG)</label>
+                        <input type="file" class="form-control" id="suspected_image" name="suspected_image" accept=".jpg,.jpeg,.png" required>
+                    </div>
+                    <div class="mb-4">
+                        <label for="cmp_case" class="form-label">Link to Investigation Case (Optional)</label>
+                        <select class="form-select" id="cmp_case" name="case_id">
+                            <option value="">— Unassigned —</option>
+                            {% for c in cases %}
+                            <option value="{{ c.id }}">{{ c.case_code }} — {{ c.title }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-cyber px-4"><i class="bi bi-intersect me-2"></i>Run Comparison</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header"><h2 class="cyber-card-title"><i class="bi bi-clock-history text-cyan"></i> Recent Comparisons</h2></div>
+            <div class="table-responsive">
+                <table class="table table-cyber table-sm mb-0">
+                    <thead><tr><th>ID</th><th>Images</th><th>SSIM</th><th>Changed</th><th>Hashes</th><th></th></tr></thead>
+                    <tbody>
+                        {% for cmp in comparisons %}
+                        <tr>
+                            <td class="font-mono small text-cyan">{{ cmp.comp_ref }}</td>
+                            <td class="small">{{ cmp.orig_filename }} vs {{ cmp.susp_filename }}</td>
+                            <td class="font-mono small">{{ "%.4f"|format(cmp.ssim_score) }}</td>
+                            <td class="small">{{ "%.2f"|format(cmp.changed_pixel_pct) }}%</td>
+                            <td>
+                                {% if cmp.hashes_identical %}<span class="badge-soft badge-risk-low">Match</span>
+                                {% else %}<span class="badge-soft badge-risk-high">Differ</span>{% endif %}
+                            </td>
+                            <td class="text-end"><a href="{{ url_for('adv.compare_detail', comp_id=cmp.id) }}" class="btn btn-sm btn-cyber-outline py-0 px-2">View</a></td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center py-4 text-muted-cyber small">No comparisons saved yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Case Management{% endblock %}
+{% block page_heading %}Investigation Case Management{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-12 col-xl-4">
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-folder-plus text-cyan"></i> Create Investigation Case</h2>
+            </div>
+            <div class="cyber-card-body">
+                <form method="post" action="{{ url_for('adv.create_case') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="mb-3">
+                        <label for="caseTitle" class="form-label">Case Title</label>
+                        <input type="text" class="form-control" id="caseTitle" name="title" placeholder="e.g. Suspected Invoice Alteration" required maxlength="140">
+                    </div>
+                    <div class="mb-3">
+                        <label for="casePriority" class="form-label">Priority</label>
+                        <select class="form-select" id="casePriority" name="priority">
+                            {% for p in priorities %}
+                            <option value="{{ p }}" {% if p == 'Medium' %}selected{% endif %}>{{ p }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="caseDesc" class="form-label">Description</label>
+                        <textarea class="form-control" id="caseDesc" name="description" rows="4" placeholder="Context, incident reference, scope of examination…" maxlength="2000"></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-cyber w-100"><i class="bi bi-plus-circle me-1"></i>Create Case</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-8">
+        <div class="cyber-card mb-3">
+            <div class="cyber-card-body py-3">
+                <form method="get" action="{{ url_for('adv.cases_list') }}" class="row g-2 align-items-end">
+                    <div class="col-md-5">
+                        <label class="form-label small mb-1">Search Cases</label>
+                        <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Case ID, title, owner…">
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small mb-1">Status</label>
+                        <select class="form-select form-select-sm" name="status">
+                            <option value="">All</option>
+                            {% for s in statuses %}
+                            <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label small mb-1">Priority</label>
+                        <select class="form-select form-select-sm" name="priority">
+                            <option value="">All</option>
+                            {% for p in priorities %}
+                            <option value="{{ p }}" {% if filters.priority == p %}selected{% endif %}>{{ p }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-grid">
+                        <button type="submit" class="btn btn-sm btn-cyber"><i class="bi bi-funnel me-1"></i>Filter</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-briefcase text-cyan"></i> Active Investigation Cases</h2>
+                <span class="badge-soft badge-slate">{{ cases|length }} cases</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-cyber table-hover">
+                    <thead>
+                        <tr><th>Case ID</th><th>Title</th><th>Status</th><th>Priority</th><th>Evidence</th><th>Updated</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        {% for c in cases %}
+                        <tr>
+                            <td class="font-mono small text-cyan">{{ c.case_code }}</td>
+                            <td>
+                                <div class="fw-semibold">{{ c.title }}</div>
+                                <div class="text-muted-cyber" style="font-size: 0.72rem;">Owner: @{{ c.username }}</div>
+                            </td>
+                            <td><span class="badge-soft badge-slate">{{ c.status }}</span></td>
+                            <td>
+                                <span class="badge-soft {% if c.priority in ('High','Critical') %}badge-risk-high{% elif c.priority == 'Medium' %}badge-risk-moderate{% else %}badge-risk-low{% endif %}">
+                                    {{ c.priority }}
+                                </span>
+                            </td>
+                            <td class="small">{{ c.evidence_count }} item(s){% if c.suspicious_count %} <span class="text-danger">({{ c.suspicious_count }} flagged)</span>{% endif %}</td>
+                            <td class="small text-muted-cyber text-nowrap">{{ c.updated_at|format_ts }}</td>
+                            <td class="text-end">
+                                <a href="{{ url_for('adv.case_detail', case_id=c.id) }}" class="btn btn-sm btn-cyber-outline py-1 px-2">Open</a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="7" class="text-center py-5 text-muted-cyber">No investigation cases found. Create your first case on the left.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

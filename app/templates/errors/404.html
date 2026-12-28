@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}404 Not Found{% endblock %}
+{% block page_heading %}Resource Not Found{% endblock %}
+{% block content %}
+<div class="cyber-card text-center py-5 px-3 mx-auto" style="max-width: 520px;">
+    <i class="bi bi-search text-cyan display-4 mb-3 d-block"></i>
+    <h2 class="h4 fw-bold">404 — Not Found</h2>
+    <p class="text-secondary-cyber small mb-4">The requested forensic report or page does not exist.</p>
+    <a href="{{ url_for('main.dashboard') }}" class="btn btn-cyber">Return to Dashboard</a>
+</div>
+{% endblock %}
+{% block guest_content %}
+<div class="auth-wrapper">
+    <div class="auth-card text-center">
+        <i class="bi bi-search text-cyan display-4 mb-3 d-block"></i>
+        <h2 class="h4 fw-bold">404 — Not Found</h2>
+        <p class="text-secondary-cyber small mb-4">The requested page could not be found.</p>
+        <a href="{{ url_for('auth.login') }}" class="btn btn-cyber">Go to Sign In</a>
+    </div>
+</div>
+{% endblock %}

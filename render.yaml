@@ -1,0 +1,33 @@
+# Render Blueprint — FREE TIER DEMO CONFIGURATION
+# IMPORTANT: Render Free web services use EPHEMERAL storage.
+# SQLite data and uploaded/generated images MAY BE LOST whenever the service
+# restarts, spins down, or redeploys. Use ONLY synthetic sample images for demo.
+#
+# To upgrade later for permanent storage (paid Starter+ plan), attach a
+# Render Persistent Disk at /var/data and change DATA_DIR to /var/data.
+
+services:
+  - type: web
+    name: difevs-image-forensics-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 run:app
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FLASK_ENV
+        value: production
+      - key: FLASK_DEBUG
+        value: "0"
+      - key: SESSION_COOKIE_SECURE
+        value: "1"
+      - key: ENABLE_PROXY_FIX
+        value: "1"
+      - key: MAX_UPLOAD_MB
+        value: "16"
+      - key: DATA_DIR
+        value: /tmp/difevs_data

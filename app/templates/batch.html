@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Batch Analysis{% endblock %}
+{% block page_heading %}Batch Image Forensic Analysis{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-images text-cyan"></i> Upload Multiple Evidence Images</h2>
+                <span class="badge-soft badge-cyan">Up to 20 files · {{ max_mb }} MB/file</span>
+            </div>
+            <div class="cyber-card-body">
+                <form method="post" action="{{ url_for('adv.batch_analysis') }}" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="mb-3">
+                        <label for="evidence_images" class="form-label">Select JPG, JPEG, or PNG Images</label>
+                        <input type="file" class="form-control" id="evidence_images" name="evidence_images" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple required>
+                        <div class="form-text text-muted-cyber small">Each file is independently validated (magic bytes, size, Pillow decode). Invalid files are rejected without stopping valid files.</div>
+                    </div>
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-7">
+                            <label for="batch_case" class="form-label">Assign to Case (Optional)</label>
+                            <select class="form-select" id="batch_case" name="case_id">
+                                <option value="">— Unassigned —</option>
+                                {% for c in cases %}
+                                <option value="{{ c.id }}">{{ c.case_code }} — {{ c.title }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label for="batch_ela" class="form-label">ELA Quality</label>
+                            <select class="form-select" id="batch_ela" name="ela_quality">
+                                <option value="95">95%</option>
+                                <option value="90" selected>90% (Default)</option>
+                                <option value="85">85%</option>
+                                <option value="80">80%</option>
+                                <option value="75">75%</option>
+                            </select>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-cyber px-4"><i class="bi bi-cpu me-2"></i>Run Batch Analysis</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-6">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header">
+                <h2 class="cyber-card-title"><i class="bi bi-clock-history text-cyan"></i> Recent Batch Jobs</h2>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-cyber table-sm mb-0">
+                    <thead><tr><th>Batch Ref</th><th>Files</th><th>Suspicious</th><th>Rejected</th><th>Created</th><th></th></tr></thead>
+                    <tbody>
+                        {% for b in batches %}
+                        <tr>
+                            <td class="font-mono small text-cyan">{{ b.batch_ref }}</td>
+                            <td class="small">{{ b.succeeded_count }}/{{ b.total_files }}</td>
+                            <td class="small {% if b.suspicious_count %}text-danger fw-semibold{% endif %}">{{ b.suspicious_count }}</td>
+                            <td class="small {% if b.failed_count %}text-warning{% endif %}">{{ b.failed_count }}</td>
+                            <td class="small text-muted-cyber text-nowrap">{{ b.created_at|format_ts }}</td>
+                            <td class="text-end">
+                                <a href="{{ url_for('adv.batch_detail', batch_id=b.id) }}" class="btn btn-sm btn-cyber-outline py-0 px-2">View</a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center py-4 text-muted-cyber small">No batch jobs run yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

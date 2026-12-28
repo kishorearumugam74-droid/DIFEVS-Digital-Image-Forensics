@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Chain of Custody{% endblock %}
+{% block page_heading %}Chain of Custody Audit Ledger{% endblock %}
+
+{% block content %}
+<div class="alert alert-cyber-info small mb-3 d-flex align-items-center gap-2">
+    <i class="bi bi-lock-fill"></i>
+    <span><strong>Immutable Append-Only Ledger:</strong> Historical Chain of Custody entries are protected by SQLite database triggers (`BEFORE UPDATE` / `BEFORE DELETE` blocked) to prevent unauthorized alteration.</span>
+</div>
+
+<div class="cyber-card mb-3">
+    <div class="cyber-card-body py-3">
+        <form method="get" action="{{ url_for('adv.custody_log') }}" class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label small mb-1">Search</label>
+                <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Evidence ID, Case ID, User, SHA-256…">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small mb-1">Event Type</label>
+                <select class="form-select form-select-sm" name="event_type">
+                    <option value="">All Events</option>
+                    {% for et in distinct_types %}
+                    <option value="{{ et }}" {% if filters.event_type == et %}selected{% endif %}>{{ et|replace('_', ' ')|title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">From</label>
+                <input type="date" class="form-control form-control-sm" name="date_from" value="{{ filters.date_from }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">To</label>
+                <input type="date" class="form-control form-control-sm" name="date_to" value="{{ filters.date_to }}">
+            </div>
+            <div class="col-md-1 d-grid">
+                <button type="submit" class="btn btn-sm btn-cyber"><i class="bi bi-funnel"></i></button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="cyber-card">
+    <div class="cyber-card-header">
+        <h2 class="cyber-card-title"><i class="bi bi-link-45deg text-cyan"></i> Chronological Custody Events</h2>
+        <span class="badge-soft badge-slate">{{ events|length }} entries</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-cyber table-sm mb-0">
+            <thead>
+                <tr><th>Timestamp (UTC)</th><th>Evidence ID</th><th>Case Ref</th><th>Event</th><th>Actor</th><th>Description</th><th>SHA-256</th></tr>
+            </thead>
+            <tbody>
+                {% for ev in events %}
+                <tr>
+                    <td class="small text-muted-cyber text-nowrap">{{ ev.created_at|format_ts }}</td>
+                    <td class="font-mono small text-cyan">
+                        {% if ev.analysis_id and ev.event_type != 'EVIDENCE_DELETED' %}
+                        <a href="{{ url_for('main.report', analysis_id=ev.analysis_id) }}">{{ ev.evidence_id }}</a>
+                        {% else %}{{ ev.evidence_id }}{% endif %}
+                    </td>
+                    <td class="font-mono small text-secondary-cyber">{{ ev.case_ref }}</td>
+                    <td>
+                        <span class="badge-soft {% if 'MISMATCH' in ev.event_type %}badge-risk-high{% elif 'MATCH' in ev.event_type %}badge-risk-low{% elif 'DELETED' in ev.event_type %}badge-risk-moderate{% else %}badge-slate{% endif %}">
+                            {{ ev.event_type|replace('_', ' ')|title }}
+                        </span>
+                    </td>
+                    <td class="small">@{{ ev.actor_username }}</td>
+                    <td class="small text-secondary-cyber">{{ ev.description }}</td>
+                    <td class="font-mono small text-muted-cyber" title="{{ ev.sha256_hash }}">{{ ev.sha256_hash[:12] }}…</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center py-4 text-muted-cyber small">No custody events matched your search.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
