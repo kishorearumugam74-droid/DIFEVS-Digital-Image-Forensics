@@ -64,11 +64,13 @@ class Config:
     if not DATABASE_PATH.is_absolute():
         DATABASE_PATH = BASE_DIR / DATABASE_PATH
 
-    MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "16"))
+    MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "12"))
     MAX_CONTENT_LENGTH = MAX_UPLOAD_MB * 1024 * 1024
     ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
     ALLOWED_MIME_TYPES = {"image/jpeg", "image/png"}
-    MAX_IMAGE_PIXELS = 40_000_000  # Defend against decompression bombs
+    # Configurable pixel cap prevents out-of-memory errors on low-RAM hosts
+    MAX_IMAGE_PIXELS = int(os.environ.get("MAX_IMAGE_PIXELS", "25000000"))
+    MAX_VIS_DIM = int(os.environ.get("MAX_VIS_DIM", "1400"))
 
     # Forensic defaults
     ELA_QUALITY = 90
