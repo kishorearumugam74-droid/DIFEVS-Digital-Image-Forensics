@@ -108,12 +108,19 @@ def validate_image_upload(
             "Disguised or corrupted files are rejected."
         )
 
-    # Guard against decompression bombs while keeping warnings explicit
+    # Guard against decompression bombs & oversized images before full pixel decoding
     Image.MAX_IMAGE_PIXELS = max_pixels
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(raw_bytes)) as img:
+                header_w, header_h = img.size
+                if header_w * header_h > max_pixels:
+                    max_mp = max_pixels / 1_000_000
+                    raise FileValidationError(
+                        f"Image resolution ({header_w}×{header_h} px) exceeds the safe server limit "
+                        f"of {max_mp:.0f} MP. Please resize a copy or upload a smaller image."
+                    )
                 img.verify()
             with Image.open(io.BytesIO(raw_bytes)) as img:
                 img.load()
@@ -122,9 +129,12 @@ def validate_image_upload(
                     raise FileValidationError(f"Unsupported decoded image format: {fmt}.")
                 width, height = img.size
                 color_mode = img.mode
+    except FileValidationError:
+        raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        max_mp = max_pixels / 1_000_000
         raise FileValidationError(
-            "Image dimensions exceed safe processing limits (potential decompression bomb)."
+            f"Image dimensions exceed safe memory limits ({max_mp:.0f} MP max — potential decompression bomb)."
         ) from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise FileValidationError(

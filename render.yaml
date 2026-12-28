@@ -1,10 +1,10 @@
-# Render Blueprint — FREE TIER DEMO CONFIGURATION
+# Render Blueprint — FREE TIER DEMO CONFIGURATION (512 MB RAM tuned)
 # IMPORTANT: Render Free web services use EPHEMERAL storage.
 # SQLite data and uploaded/generated images MAY BE LOST whenever the service
 # restarts, spins down, or redeploys. Use ONLY synthetic sample images for demo.
 #
-# To upgrade later for permanent storage (paid Starter+ plan), attach a
-# Render Persistent Disk at /var/data and change DATA_DIR to /var/data.
+# Gunicorn runs strictly single-worker, single-thread (--workers 1 --threads 1)
+# so concurrent OpenCV image pipelines never spike past 512 MB RAM.
 
 services:
   - type: web
@@ -12,7 +12,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 run:app
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 1 --timeout 120 --max-requests 100 --max-requests-jitter 10 run:app
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
@@ -27,7 +27,13 @@ services:
         value: "1"
       - key: ENABLE_PROXY_FIX
         value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: MAX_UPLOAD_MB
-        value: "16"
+        value: "8"
+      - key: MAX_IMAGE_PIXELS
+        value: "16000000"
+      - key: MAX_VIS_DIM
+        value: "1400"
       - key: DATA_DIR
         value: /tmp/difevs_data

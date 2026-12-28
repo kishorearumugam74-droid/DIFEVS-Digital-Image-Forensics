@@ -100,19 +100,24 @@ def _persist_single_analysis(
     ext = "jpg" if fmt == "JPEG" else "png"
     stored_filename = f"{file_token}.{ext}"
     stored_path = upload_dir / stored_filename
+    file_size_bytes = len(raw_bytes)
     stored_path.write_bytes(raw_bytes)
+    del raw_bytes
 
     try:
         result, artifacts = run_forensic_analysis(
             source_path=stored_path,
             original_filename=original_filename,
-            file_size_bytes=len(raw_bytes),
+            file_size_bytes=file_size_bytes,
             output_dir=output_dir,
             case_prefix=file_token,
             ela_quality=ela_quality,
         )
     except Exception:
         _safe_unlink(upload_dir, stored_filename)
+        _safe_unlink(output_dir, f"{file_token}_ela.png")
+        _safe_unlink(output_dir, f"{file_token}_heatmap.png")
+        _safe_unlink(output_dir, f"{file_token}_copymove.png")
         raise
 
     case_ref = generate_unique_code("DIF")
@@ -154,7 +159,7 @@ def _persist_single_analysis(
             sha256_hash,
             expected_hash or None,
             hash_match_status,
-            len(raw_bytes),
+            file_size_bytes,
             fmt,
             mime_type,
             width,
@@ -189,7 +194,7 @@ def _persist_single_analysis(
         user_id=g.user["id"],
         actor_username=g.user["username"],
         event_type="EVIDENCE_UPLOADED",
-        description=f"Evidence '{display_name}' ({fmt}, {width}×{height} px, {len(raw_bytes)} bytes) ingested.",
+        description=f"Evidence '{display_name}' ({fmt}, {width}×{height} px, {file_size_bytes} bytes) ingested.",
         sha256_hash=sha256_hash,
         ip_address=request.remote_addr,
         commit=False,
@@ -798,6 +803,9 @@ def compare_images():
 
         o_sha = compute_sha256_bytes(orig_bytes)
         s_sha = compute_sha256_bytes(susp_bytes)
+        o_size = len(orig_bytes)
+        s_size = len(susp_bytes)
+        del orig_bytes, susp_bytes
         o_name = clean_display_filename(orig_file.filename)
         s_name = clean_display_filename(susp_file.filename)
 
@@ -805,18 +813,29 @@ def compare_images():
             comp_data, art = run_side_by_side_comparison(
                 orig_path=compare_dir / o_stored,
                 orig_filename=orig_file.filename,
-                orig_size=len(orig_bytes),
+                orig_size=o_size,
                 orig_sha256=o_sha,
                 susp_path=compare_dir / s_stored,
                 susp_filename=susp_file.filename,
-                susp_size=len(susp_bytes),
+                susp_size=s_size,
                 susp_sha256=s_sha,
                 output_dir=compare_dir,
                 comp_prefix=token,
             )
+        except MemoryError:
+            import gc
+            _safe_unlink(compare_dir, o_stored)
+            _safe_unlink(compare_dir, s_stored)
+            _safe_unlink(compare_dir, f"{token}_diff.png")
+            _safe_unlink(compare_dir, f"{token}_diff_heatmap.png")
+            gc.collect()
+            flash("Server ran low on memory while comparing these images. Please try smaller images.", "danger")
+            return render_template("compare.html", cases=cases, comparisons=comparisons, max_mb=max_mb), 500
         except Exception as exc:
             _safe_unlink(compare_dir, o_stored)
             _safe_unlink(compare_dir, s_stored)
+            _safe_unlink(compare_dir, f"{token}_diff.png")
+            _safe_unlink(compare_dir, f"{token}_diff_heatmap.png")
             current_app.logger.exception("Comparison failed: %s", exc)
             flash("Unable to complete image comparison. Ensure both images are valid.", "danger")
             return render_template("compare.html", cases=cases, comparisons=comparisons, max_mb=max_mb), 500
@@ -835,8 +854,8 @@ def compare_images():
             """,
             (
                 comp_ref, g.user["id"], case_id,
-                o_name, o_stored, o_sha, o_w, o_h, o_fmt, len(orig_bytes),
-                s_name, s_stored, s_sha, s_w, s_h, s_fmt, len(susp_bytes),
+                o_name, o_stored, o_sha, o_w, o_h, o_fmt, o_size,
+                s_name, s_stored, s_sha, s_w, s_h, s_fmt, s_size,
                 art["diff"], art["heatmap"],
                 comp_data["ssim"], comp_data["psnr_db"], comp_data["mse"],
                 comp_data["changed_pixel_pct"], 1 if comp_data["hashes_identical"] else 0,

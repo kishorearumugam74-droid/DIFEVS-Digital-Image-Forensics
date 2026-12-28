@@ -374,7 +374,7 @@ def analyze():
         else:
             hash_match_status = "not_provided"
 
-        # Save original evidence using UUID name outside static/
+        # Save original untouched evidence bytes using UUID name outside static/
         upload_dir = Path(current_app.config["UPLOAD_FOLDER"])
         output_dir = Path(current_app.config["OUTPUT_FOLDER"])
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -384,22 +384,40 @@ def analyze():
         ext = "jpg" if fmt == "JPEG" else "png"
         stored_filename = f"{file_token}.{ext}"
         stored_path = upload_dir / stored_filename
+        file_size_bytes = len(raw_bytes)
         stored_path.write_bytes(raw_bytes)
+        # Release raw upload buffer before running OpenCV/Pillow forensic analysis
+        del raw_bytes
 
         try:
             result, artifacts = run_forensic_analysis(
                 source_path=stored_path,
                 original_filename=file_obj.filename,
-                file_size_bytes=len(raw_bytes),
+                file_size_bytes=file_size_bytes,
                 output_dir=output_dir,
                 case_prefix=file_token,
                 ela_quality=ela_quality,
             )
+        except MemoryError:
+            import gc
+            _safe_unlink(upload_dir, stored_filename)
+            _safe_unlink(output_dir, f"{file_token}_ela.png")
+            _safe_unlink(output_dir, f"{file_token}_heatmap.png")
+            _safe_unlink(output_dir, f"{file_token}_copymove.png")
+            gc.collect()
+            flash(
+                "Server ran low on memory while analyzing this image. Please try a smaller resolution image.",
+                "danger",
+            )
+            return render_template("analyze.html", max_mb=max_mb, expected_hash=expected_hash, cases=available_cases, selected_case_id=selected_case_id), 500
         except Exception as exc:
             _safe_unlink(upload_dir, stored_filename)
+            _safe_unlink(output_dir, f"{file_token}_ela.png")
+            _safe_unlink(output_dir, f"{file_token}_heatmap.png")
+            _safe_unlink(output_dir, f"{file_token}_copymove.png")
             current_app.logger.exception("Forensic analysis failed: %s", exc)
             flash("An error occurred while analyzing the image. Please try another valid image.", "danger")
-            return render_template("analyze.html", max_mb=max_mb, expected_hash=expected_hash), 500
+            return render_template("analyze.html", max_mb=max_mb, expected_hash=expected_hash, cases=available_cases, selected_case_id=selected_case_id), 500
 
         case_ref = _generate_case_ref()
         evidence_id = generate_unique_code("EVD")
@@ -439,7 +457,7 @@ def analyze():
                 sha256_hash,
                 expected_hash or None,
                 hash_match_status,
-                len(raw_bytes),
+                file_size_bytes,
                 fmt,
                 mime_type,
                 width,
@@ -474,7 +492,7 @@ def analyze():
             user_id=g.user["id"],
             actor_username=g.user["username"],
             event_type="EVIDENCE_UPLOADED",
-            description=f"Evidence '{display_name}' ({fmt}, {width}×{height} px, {len(raw_bytes)} bytes) uploaded.",
+            description=f"Evidence '{display_name}' ({fmt}, {width}×{height} px, {file_size_bytes} bytes) uploaded.",
             sha256_hash=sha256_hash,
             ip_address=request.remote_addr,
             commit=False,

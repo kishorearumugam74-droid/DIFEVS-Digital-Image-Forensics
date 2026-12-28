@@ -11,8 +11,10 @@ Implements:
 
 from __future__ import annotations
 
+import gc
 import io
 import math
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -351,46 +353,122 @@ def extract_metadata(
     return metadata, flags
 
 
+def _resize_for_vis(arr: np.ndarray, max_dim: int | None = None) -> tuple[np.ndarray, float]:
+    """Downscale a copy ONLY for visualization rendering; returns (resized_arr, scale)."""
+    if max_dim is None:
+        max_dim = int(os.environ.get("MAX_VIS_DIM", "1400"))
+    h, w = arr.shape[:2]
+    largest = max(h, w)
+    if largest <= max_dim:
+        return arr, 1.0
+    scale = max_dim / float(largest)
+    new_w = max(16, int(round(w * scale)))
+    new_h = max(16, int(round(h * scale)))
+    return cv2.resize(arr, (new_w, new_h), interpolation=cv2.INTER_AREA), scale
+
+
+def _histogram_percentile(hist: np.ndarray, total: int, pct: float) -> float:
+    """Compute approximate percentile in O(256) memory from a 256-bin uint8 histogram."""
+    if total <= 0:
+        return 0.0
+    target = (pct / 100.0) * total
+    cumsum = np.cumsum(hist)
+    idx = int(np.searchsorted(cumsum, target))
+    return float(min(255, max(0, idx)))
+
+
+def _save_png(arr: np.ndarray, path: Path) -> None:
+    """Save an RGB uint8 NumPy array to PNG with balanced memory/speed compression."""
+    img = Image.fromarray(arr)
+    try:
+        img.save(path, format="PNG", compress_level=6)
+    finally:
+        img.close()
+
+
 def run_ela(
     rgb: np.ndarray,
     quality: int = 90,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-    """Run Error Level Analysis and generate both enhanced ELA and suspicious-region overlays.
+    """Run Error Level Analysis on full-resolution pixels using memory-safe uint8/strip math.
 
-    Returns:
-        (ela_rgb_vis, heatmap_overlay_rgb, ela_metrics_dict)
+    The input array is never modified. Full-resolution statistical ELA metrics are
+    computed exactly while visualization overlays are capped to MAX_VIS_DIM for low RAM.
     """
     h, w = rgb.shape[:2]
-    orig_pil = Image.fromarray(rgb)
 
-    # Re-compress image at known JPEG quality inside memory buffer
+    # Re-compress original full-res image at known JPEG quality
     buf = io.BytesIO()
-    orig_pil.save(buf, format="JPEG", quality=quality)
+    orig_pil = Image.fromarray(rgb)
+    try:
+        orig_pil.save(buf, format="JPEG", quality=quality)
+    finally:
+        orig_pil.close()
+    del orig_pil
+
     buf.seek(0)
-    resaved_pil = Image.open(buf).convert("RGB")
-    resaved = np.asarray(resaved_pil, dtype=np.float32)
+    with Image.open(buf) as resaved_pil:
+        resaved_rgb = np.asarray(resaved_pil.convert("RGB"), dtype=np.uint8)
+    buf.close()
+    del buf
 
-    orig_f = rgb.astype(np.float32)
-    diff = np.abs(orig_f - resaved)  # shape (H, W, 3), range [0, 255]
-    diff_gray = np.mean(diff, axis=2)  # per-pixel mean RGB error
+    # uint8 absolute difference (4x smaller than float32, exact for 8-bit pixels)
+    diff_u8 = cv2.absdiff(rgb, resaved_rgb)
+    del resaved_rgb
 
-    mean_err = float(np.mean(diff_gray))
-    std_err = float(np.std(diff_gray))
-    max_err = float(np.max(diff_gray))
-    p95 = float(np.percentile(diff_gray, 95))
-    p99 = float(np.percentile(diff_gray, 99))
-
-    # Enhanced ELA visualization (scale dynamically but conservatively to preserve contrast)
-    scale = min(30.0, 255.0 / max(p99 * 1.15, 8.0))
-    ela_vis = np.clip(diff * scale, 0, 255).astype(np.uint8)
-
-    # Block-level anomaly analysis (grid of approx 16-32 px cells depending on size)
+    # Compute exact global ELA statistics & block means strip-by-strip (minimal extra RAM)
     block_size = max(16, min(48, min(h, w) // 16))
     bh = max(1, h // block_size)
     bw = max(1, w // block_size)
-    cropped = diff_gray[: bh * block_size, : bw * block_size]
-    blocks = cropped.reshape(bh, block_size, bw, block_size).mean(axis=(1, 3))
+    blocks = np.zeros((bh, bw), dtype=np.float64)
+    block_counts = np.zeros((bh, bw), dtype=np.float64)
 
+    total_px = h * w
+    sum_err = 0.0
+    sum_sq = 0.0
+    max_err = 0.0
+    hist = np.zeros(256, dtype=np.int64)
+
+    strip_h = max(block_size, (512 // block_size) * block_size)
+    for y0 in range(0, h, strip_h):
+        y1 = min(h, y0 + strip_h)
+        strip = diff_u8[y0:y1]
+        # Exact mean across RGB channels in float32 for this small strip only
+        sg = np.mean(strip, axis=2, dtype=np.float32)
+        sum_err += float(np.sum(sg, dtype=np.float64))
+        sum_sq += float(np.sum(sg.astype(np.float64) ** 2))
+        s_max = float(np.max(sg))
+        if s_max > max_err:
+            max_err = s_max
+        sg_u8 = np.rint(sg).astype(np.uint8)
+        hist += np.bincount(sg_u8.ravel(), minlength=256)[:256]
+
+        # Accumulate full-resolution block averages
+        by_end = min(bh * block_size, y1)
+        if y0 < by_end:
+            sub = sg[: by_end - y0, : bw * block_size]
+            sub_bh = sub.shape[0] // block_size
+            if sub_bh > 0:
+                b0 = y0 // block_size
+                b_means = (
+                    sub[: sub_bh * block_size]
+                    .reshape(sub_bh, block_size, bw, block_size)
+                    .mean(axis=(1, 3))
+                )
+                blocks[b0 : b0 + sub_bh] += b_means
+                block_counts[b0 : b0 + sub_bh] += 1.0
+        del sg, sg_u8
+
+    mean_err = sum_err / max(total_px, 1)
+    variance = max(0.0, (sum_sq / max(total_px, 1)) - mean_err * mean_err)
+    std_err = math.sqrt(variance)
+    p95 = _histogram_percentile(hist, total_px, 95.0)
+    p99 = _histogram_percentile(hist, total_px, 99.0)
+
+    high_thresh = int(min(255, math.ceil(max(12.0, mean_err + 3.0 * std_err))))
+    high_err_ratio = (float(np.sum(hist[high_thresh:])) / max(total_px, 1)) * 100.0
+
+    blocks = np.divide(blocks, np.maximum(block_counts, 1.0))
     block_median = float(np.median(blocks))
     block_mean = float(np.mean(blocks))
     block_std = float(np.std(blocks))
@@ -399,82 +477,82 @@ def run_ela(
     block_ratio = block_max / max(block_median, 0.85)
     block_cv = block_std / max(block_mean, 0.25)
 
-    # Compute local z-score heatmap on block grid, smoothed back to image resolution
+    # Render enhanced ELA visualization on bounded display canvas (avoids giant 12MP float32 arrays)
+    scale = min(30.0, 255.0 / max(p99 * 1.15, 8.0))
+    diff_vis_src, vis_scale = _resize_for_vis(diff_u8)
+    ela_vis = cv2.convertScaleAbs(diff_vis_src, alpha=scale)
+    del diff_u8
+    if diff_vis_src is not ela_vis:
+        del diff_vis_src
+
+    # Render suspicious region heatmap overlay on bounded display canvas
+    base_vis, _ = _resize_for_vis(rgb)
+    vh, vw = base_vis.shape[:2]
     z_blocks = (blocks - block_median) / max(block_std, 0.65)
-    z_norm = np.clip((z_blocks - 0.5) / 4.0, 0.0, 1.0)
-    z_map = cv2.resize(z_norm.astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
-    z_map = cv2.GaussianBlur(z_map, (0, 0), sigmaX=max(3.0, block_size * 0.25))
+    z_norm = np.clip((z_blocks - 0.5) / 4.0, 0.0, 1.0).astype(np.float32)
+    z_map = cv2.resize(z_norm, (vw, vh), interpolation=cv2.INTER_CUBIC)
+    z_map = cv2.GaussianBlur(z_map, (0, 0), sigmaX=max(2.5, (block_size * vis_scale) * 0.25))
     z_map_u8 = np.clip(z_map * 255.0, 0, 255).astype(np.uint8)
 
-    # Blend INFERNO colormap over darkened grayscale copy of original for crisp forensics view
     heatmap_bgr = cv2.applyColorMap(z_map_u8, cv2.COLORMAP_INFERNO)
     heatmap_rgb = cv2.cvtColor(heatmap_bgr, cv2.COLOR_BGR2RGB)
-    alpha = np.clip(z_map * 0.72, 0.0, 0.72)[..., np.newaxis]
-    base_dim = (rgb.astype(np.float32) * 0.78)
-    overlay = np.clip(base_dim * (1.0 - alpha) + heatmap_rgb.astype(np.float32) * alpha, 0, 255).astype(np.uint8)
+    del heatmap_bgr
 
-    # Extract top anomalous bounding boxes where z-score >= 2.2 (meaningful outlier blocks)
+    alpha = np.clip(z_map * 0.72, 0.0, 0.72)[..., np.newaxis]
+    overlay = np.clip(
+        base_vis.astype(np.float32) * 0.78 * (1.0 - alpha) + heatmap_rgb.astype(np.float32) * alpha,
+        0,
+        255,
+    ).astype(np.uint8)
+    del heatmap_rgb, alpha
+    if base_vis is not rgb:
+        del base_vis
+
+    # Extract top anomalous bounding boxes where z-score >= 2.2
     thresh_val = int(np.clip(((2.2 - 0.5) / 4.0) * 255.0, 90, 200))
     _, mask = cv2.threshold(z_map_u8, thresh_val, 255, cv2.THRESH_BINARY)
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(5, block_size // 3), max(5, block_size // 3)))
+    k_sz = max(5, int((block_size * vis_scale) // 3))
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k_sz, k_sz))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    del mask, z_map_u8
 
-    min_area = max(250, int(h * w * 0.004))
+    inv_vis = 1.0 / max(vis_scale, 1e-6)
+    min_area = max(120, int(vh * vw * 0.004))
     suspicious_boxes: list[dict[str, int | float]] = []
-    # Keep top 8 largest regions with significant z-score
-    ranked = sorted(contours, key=cv2.contourArea, reverse=True)
-    for cnt in ranked:
+    overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+    del overlay
+
+    for idx, cnt in enumerate(sorted(contours, key=cv2.contourArea, reverse=True), start=1):
         area = cv2.contourArea(cnt)
         if area < min_area:
             continue
-        x, y, bw_box, bh_box = cv2.boundingRect(cnt)
-        peak_z = float(np.max(z_map[y : y + bh_box, x : x + bw_box]) * 4.0 + 0.5)
+        vx, vy, vbw, vbh = cv2.boundingRect(cnt)
+        peak_z = float(np.max(z_map[vy : vy + vbh, vx : vx + vbw]) * 4.0 + 0.5)
+        # Store bounding box in ORIGINAL full-resolution coordinates
         suspicious_boxes.append(
             {
-                "x": int(x),
-                "y": int(y),
-                "w": int(bw_box),
-                "h": int(bh_box),
-                "area_pct": round((area / float(h * w)) * 100.0, 2),
+                "x": int(round(vx * inv_vis)),
+                "y": int(round(vy * inv_vis)),
+                "w": int(round(vbw * inv_vis)),
+                "h": int(round(vbh * inv_vis)),
+                "area_pct": round((area / float(vh * vw)) * 100.0, 2),
                 "peak_z": round(peak_z, 2),
             }
         )
+        color = (0, 215, 255) if peak_z < 3.2 else (68, 68, 255)
+        cv2.rectangle(overlay_bgr, (vx, vy), (vx + vbw, vy + vbh), color, max(2, min(4, min(vh, vw) // 250)))
+        label = f"R{len(suspicious_boxes)} ({peak_z:.1f}s)"
+        ty = max(18, vy - 6)
+        fscale = max(0.45, min(0.8, min(vh, vw) / 900.0))
+        cv2.putText(overlay_bgr, label, (vx + 2, ty), cv2.FONT_HERSHEY_SIMPLEX, fscale, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(overlay_bgr, label, (vx + 2, ty), cv2.FONT_HERSHEY_SIMPLEX, fscale, color, 1, cv2.LINE_AA)
         if len(suspicious_boxes) >= 8:
             break
 
-    # Draw bounding boxes onto the overlay image
-    overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
-    for idx, box in enumerate(suspicious_boxes, start=1):
-        x, y, bw_b, bh_b = int(box["x"]), int(box["y"]), int(box["w"]), int(box["h"])
-        color = (0, 215, 255) if float(box["peak_z"]) < 3.2 else (68, 68, 255)
-        cv2.rectangle(overlay_bgr, (x, y), (x + bw_b, y + bh_b), color, max(2, min(4, min(h, w) // 250)))
-        label = f"R{idx} ({box['peak_z']:.1f}s)"
-        ty = max(18, y - 6)
-        cv2.putText(
-            overlay_bgr,
-            label,
-            (x + 2, ty),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            max(0.45, min(0.85, min(h, w) / 900.0)),
-            (0, 0, 0),
-            3,
-            cv2.LINE_AA,
-        )
-        cv2.putText(
-            overlay_bgr,
-            label,
-            (x + 2, ty),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            max(0.45, min(0.85, min(h, w) / 900.0)),
-            color,
-            1,
-            cv2.LINE_AA,
-        )
+    del z_map
     overlay_annotated = cv2.cvtColor(overlay_bgr, cv2.COLOR_BGR2RGB)
-
-    # Ratio of pixels above high absolute threshold
-    high_err_ratio = float(np.mean(diff_gray > max(12.0, mean_err + 3.0 * std_err))) * 100.0
+    del overlay_bgr
 
     metrics = {
         "quality_used": quality,
@@ -518,11 +596,20 @@ def run_copy_move_detection(
     # Detect ORB keypoints and binary descriptors
     orb = cv2.ORB_create(nfeatures=4500, scaleFactor=1.2, nlevels=8, fastThreshold=12)
     keypoints, descriptors = orb.detectAndCompute(gray, None)
+    del gray
 
-    vis_bgr = cv2.cvtColor(rgb.copy(), cv2.COLOR_RGB2BGR)
+    # Prepare bounded visualization canvas (never clone multiple 12MP RGB buffers!)
+    vis_rgb_base, vis_scale = _resize_for_vis(rgb)
+    if vis_rgb_base is rgb:
+        vis_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    else:
+        vis_bgr = cv2.cvtColor(vis_rgb_base, cv2.COLOR_RGB2BGR)
+        del vis_rgb_base
 
     if descriptors is None or keypoints is None or len(keypoints) < 20:
-        return rgb.copy(), {
+        out_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+        del vis_bgr
+        return out_rgb, {
             "keypoints_detected": len(keypoints) if keypoints is not None else 0,
             "raw_matches": 0,
             "clustered_matches": 0,
@@ -654,7 +741,7 @@ def run_copy_move_detection(
         if len(accepted_clusters) >= 6:
             break
 
-    # Draw matches on full-resolution copy
+    # Draw matches on bounded visualization canvas while keeping coordinates exact in cluster dict
     palette_bgr = [
         (68, 68, 255),   # Crimson
         (0, 191, 255),   # Amber
@@ -666,50 +753,59 @@ def run_copy_move_detection(
 
     total_clustered = 0
     inv = 1.0 / scale
-    line_thickness = max(1, min(2, min(orig_w, orig_h) // 600))
-    radius = max(3, min(6, min(orig_w, orig_h) // 180))
+    vis_h, vis_w = vis_bgr.shape[:2]
+    to_vis = vis_scale * inv  # map work coords -> visualization canvas coords
+    line_thickness = max(1, min(2, min(vis_w, vis_h) // 600))
+    radius = max(3, min(6, min(vis_w, vis_h) // 180))
 
     # Slightly darken base image when clusters exist so lines pop clearly
     if accepted_clusters:
-        vis_bgr = (vis_bgr.astype(np.float32) * 0.72).astype(np.uint8)
+        vis_bgr = cv2.convertScaleAbs(vis_bgr, alpha=0.72)
 
-    overlay_boxes = vis_bgr.copy()
+    overlay_boxes = vis_bgr.copy() if accepted_clusters else None
     for c_idx, cluster in enumerate(accepted_clusters):
         color = palette_bgr[c_idx % len(palette_bgr)]
         pairs = cluster.pop("_pairs")
         total_clustered += len(pairs)
 
-        # Highlight approximate source/destination bounding regions
-        sx1, sy1, sx2, sy2 = cluster["src_box"]
-        dx1, dy1, dx2, dy2 = cluster["dst_box"]
-        cv2.rectangle(overlay_boxes, (sx1, sy1), (sx2, sy2), color, -1)
-        cv2.rectangle(overlay_boxes, (dx1, dy1), (dx2, dy2), color, -1)
+        # Highlight approximate source/destination bounding regions on visualization canvas
+        sx1, sy1, sx2, sy2 = [int(round(v * vis_scale)) for v in cluster["src_box"]]
+        dx1, dy1, dx2, dy2 = [int(round(v * vis_scale)) for v in cluster["dst_box"]]
+        if overlay_boxes is not None:
+            cv2.rectangle(overlay_boxes, (sx1, sy1), (sx2, sy2), color, -1)
+            cv2.rectangle(overlay_boxes, (dx1, dy1), (dx2, dy2), color, -1)
         cv2.rectangle(vis_bgr, (sx1, sy1), (sx2, sy2), color, max(2, line_thickness + 1))
         cv2.rectangle(vis_bgr, (dx1, dy1), (dx2, dy2), color, max(2, line_thickness + 1))
 
         # Draw connecting lines (capped for visual clarity if huge cluster)
         step = max(1, len(pairs) // 60)
         for p1, p2, _ in pairs[::step]:
-            pt1 = (int(round(p1[0] * inv)), int(round(p1[1] * inv)))
-            pt2 = (int(round(p2[0] * inv)), int(round(p2[1] * inv)))
+            pt1 = (int(round(p1[0] * to_vis)), int(round(p1[1] * to_vis)))
+            pt2 = (int(round(p2[0] * to_vis)), int(round(p2[1] * to_vis)))
             cv2.line(vis_bgr, pt1, pt2, color, line_thickness, cv2.LINE_AA)
             cv2.circle(vis_bgr, pt1, radius, (255, 255, 255), 1, cv2.LINE_AA)
             cv2.circle(vis_bgr, pt2, radius, color, -1, cv2.LINE_AA)
 
-    if accepted_clusters:
+    if overlay_boxes is not None:
         vis_bgr = cv2.addWeighted(overlay_boxes, 0.16, vis_bgr, 0.84, 0)
+        del overlay_boxes
     else:
         # Show faint detected keypoints so analyst sees coverage
         kp_sample = keypoints[:: max(1, len(keypoints) // 400)]
         for kp in kp_sample:
-            pt = (int(round(kp.pt[0] * inv)), int(round(kp.pt[1] * inv)))
+            pt = (int(round(kp.pt[0] * to_vis)), int(round(kp.pt[1] * to_vis)))
             cv2.circle(vis_bgr, pt, max(2, radius - 2), (220, 210, 60), 1, cv2.LINE_AA)
+
+    kp_count = len(keypoints)
+    del work_rgb, descriptors, keypoints
+    out_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+    del vis_bgr
 
     # Heuristic warning if many scattered matches suggest naturally repetitive textures
     repetitive_warning = len(candidate_pairs) > 220 and len(accepted_clusters) >= 3
 
-    return cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB), {
-        "keypoints_detected": len(keypoints),
+    return out_rgb, {
+        "keypoints_detected": kp_count,
         "raw_matches": len(candidate_pairs),
         "clustered_matches": total_clustered,
         "clusters_found": len(accepted_clusters),
@@ -1015,17 +1111,19 @@ def analyze_jpeg_compression(pil_img: Image.Image, rgb: np.ndarray) -> dict[str,
     subsampling = subsampling_map.get(subsampling_code, "Standard / Unspecified")
     progressive = bool(pil_img.info.get("progressive", 0))
 
-    # Light 8x8 DCT AC histogram periodicity check (comb ratio of even vs odd bins)
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) - 128.0
-    h, w = gray.shape
+    # Light 8x8 DCT AC histogram periodicity check (uint8 full gray; cast only tiny 8x8 patches)
+    gray_u8 = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    h, w = gray_u8.shape
     step_y = max(8, ((h // 8) // 24) * 8)
     step_x = max(8, ((w // 8) // 24) * 8)
     ac_vals: list[float] = []
     for y in range(0, h - 7, step_y):
         for x in range(0, w - 7, step_x):
-            dct_blk = cv2.dct(gray[y : y + 8, x : x + 8])
+            patch = gray_u8[y : y + 8, x : x + 8].astype(np.float32) - 128.0
+            dct_blk = cv2.dct(patch)
             ac_vals.append(float(dct_blk[0, 1]))
             ac_vals.append(float(dct_blk[1, 0]))
+    del gray_u8
     arr_ac = np.round(np.array(ac_vals, dtype=np.float32)).astype(np.int32)
     arr_ac = arr_ac[(arr_ac >= -40) & (arr_ac <= 40) & (arr_ac != 0)]
     comb_ratio = 1.0
@@ -1065,25 +1163,36 @@ def analyze_jpeg_compression(pil_img: Image.Image, rgb: np.ndarray) -> dict[str,
 
 
 def analyze_noise_patterns(rgb: np.ndarray) -> dict[str, Any]:
-    """Estimate high-frequency residual noise variance across spatial blocks.
+    """Estimate high-frequency residual noise variance across full-resolution spatial blocks.
 
-    Spliced regions from another camera or heavy synthetic smoothing sometimes display
-    inconsistent local noise levels relative to surrounding blocks.
+    Processed strip-by-strip in uint8 (exact |gray - medianBlur(gray, 3)|) to keep RAM tiny.
     """
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    h, w = gray.shape
-
-    # High-pass residual via median-filtered subtraction (suppresses edges better than raw Laplacian)
-    smooth = cv2.medianBlur(gray.astype(np.uint8), 3).astype(np.float32)
-    residual = gray - smooth
+    gray_u8 = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    h, w = gray_u8.shape
 
     block_size = max(24, min(64, min(h, w) // 12))
     bh = max(1, h // block_size)
     bw = max(1, w // block_size)
-    cropped = residual[: bh * block_size, : bw * block_size]
-    blocks = cropped.reshape(bh, block_size, bw, block_size)
-    # Robust MAD noise estimator per block: sigma ≈ 1.4826 * median(|r|)
-    block_noise = 1.4826 * np.median(np.abs(blocks), axis=(1, 3))
+    block_noise = np.zeros((bh, bw), dtype=np.float32)
+
+    strip_blocks = max(1, 384 // block_size)
+    strip_h = strip_blocks * block_size
+    for b0 in range(0, bh, strip_blocks):
+        b1 = min(bh, b0 + strip_blocks)
+        y0 = b0 * block_size
+        y1 = b1 * block_size
+        # Include 1px halo so 3x3 medianBlur matches full-frame output identically
+        pad_top = 1 if y0 > 0 else 0
+        pad_bot = 1 if y1 < h else 0
+        g_strip = gray_u8[y0 - pad_top : y1 + pad_bot, : bw * block_size]
+        s_strip = cv2.medianBlur(g_strip, 3)
+        diff_strip = cv2.absdiff(g_strip, s_strip)
+        valid = diff_strip[pad_top : diff_strip.shape[0] - pad_bot]
+        sub_bh = b1 - b0
+        blocks = valid.reshape(sub_bh, block_size, bw, block_size)
+        block_noise[b0:b1] = 1.4826 * np.median(blocks, axis=(1, 3))
+        del g_strip, s_strip, diff_strip, valid, blocks
+    del gray_u8
 
     global_median = float(np.median(block_noise))
     global_mean = float(np.mean(block_noise))
@@ -1126,11 +1235,11 @@ def analyze_noise_patterns(rgb: np.ndarray) -> dict[str, Any]:
 
 
 def _compute_ssim(gray_a: np.ndarray, gray_b: np.ndarray) -> float:
-    """Compute mean Structural Similarity Index (SSIM) using OpenCV Gaussian windows."""
-    a = gray_a.astype(np.float64)
-    b = gray_b.astype(np.float64)
-    c1 = (0.01 * 255.0) ** 2
-    c2 = (0.03 * 255.0) ** 2
+    """Compute mean Structural Similarity Index (SSIM) using float32 OpenCV Gaussian windows."""
+    a = gray_a.astype(np.float32)
+    b = gray_b.astype(np.float32)
+    c1 = np.float32((0.01 * 255.0) ** 2)
+    c2 = np.float32((0.03 * 255.0) ** 2)
 
     mu_a = cv2.GaussianBlur(a, (11, 11), 1.5)
     mu_b = cv2.GaussianBlur(b, (11, 11), 1.5)
@@ -1144,8 +1253,9 @@ def _compute_ssim(gray_a: np.ndarray, gray_b: np.ndarray) -> float:
 
     num = (2.0 * mu_ab + c1) * (2.0 * sigma_ab + c2)
     den = (mu_a2 + mu_b2 + c1) * (sigma_a2 + sigma_b2 + c2)
-    ssim_map = num / np.maximum(den, 1e-12)
-    return float(np.clip(np.mean(ssim_map), -1.0, 1.0))
+    ssim_val = float(np.clip(np.mean(num / np.maximum(den, 1e-6)), -1.0, 1.0))
+    del a, b, mu_a, mu_b, mu_a2, mu_b2, mu_ab, sigma_a2, sigma_b2, sigma_ab, num, den
+    return ssim_val
 
 
 def _flat_metadata_map(meta: dict[str, Any]) -> dict[str, str]:
@@ -1198,55 +1308,96 @@ def run_side_by_side_comparison(
     target_h, target_w = o_rgb.shape[:2]
     if s_rgb.shape[:2] != (target_h, target_w):
         s_aligned = cv2.resize(s_rgb, (target_w, target_h), interpolation=cv2.INTER_AREA)
+        del s_rgb
     else:
         s_aligned = s_rgb
 
-    diff_rgb = np.abs(o_rgb.astype(np.float32) - s_aligned.astype(np.float32))
-    diff_gray = np.mean(diff_rgb, axis=2)
+    # Full-resolution pixel diff stats via uint8 cv2.absdiff (4x lower RAM than float32)
+    diff_u8 = cv2.absdiff(o_rgb, s_aligned)
+    total_vals = target_h * target_w * 3
+    total_px = target_h * target_w
+    sum_sq = 0.0
+    sum_diff_px = 0.0
+    changed_px = 0
+    max_diff = 0.0
+    hist = np.zeros(256, dtype=np.int64)
 
-    mse = float(np.mean(diff_rgb ** 2))
+    for y0 in range(0, target_h, 512):
+        y1 = min(target_h, y0 + 512)
+        sd = diff_u8[y0:y1]
+        sum_sq += float(np.sum(sd.astype(np.float64) ** 2))
+        sg = np.mean(sd, axis=2, dtype=np.float32)
+        sum_diff_px += float(np.sum(sg, dtype=np.float64))
+        s_max = float(np.max(sg))
+        if s_max > max_diff:
+            max_diff = s_max
+        changed_px += int(np.sum(sg > 8.0))
+        hist += np.bincount(np.rint(sg).astype(np.uint8).ravel(), minlength=256)[:256]
+        del sg
+
+    mse = sum_sq / max(total_vals, 1)
     psnr = 100.0 if mse < 1e-6 else float(min(99.99, 20.0 * math.log10(255.0 / math.sqrt(mse))))
-    o_gray = cv2.cvtColor(o_rgb, cv2.COLOR_RGB2GRAY)
-    s_gray = cv2.cvtColor(s_aligned, cv2.COLOR_RGB2GRAY)
-    ssim = _compute_ssim(o_gray, s_gray)
+    mean_diff = sum_diff_px / max(total_px, 1)
+    changed_pixel_pct = (changed_px / max(total_px, 1)) * 100.0
+    p995 = max(_histogram_percentile(hist, total_px, 99.5), 15.0)
 
-    changed_mask = (diff_gray > 8.0).astype(np.uint8) * 255
-    changed_pixel_pct = float(np.mean(changed_mask > 0)) * 100.0
-    max_diff = float(np.max(diff_gray))
-    mean_diff = float(np.mean(diff_gray))
+    # Compute SSIM & visual outputs on bounded canvas (<= MAX_VIS_DIM) to avoid 512MB OOM
+    o_vis, vis_scale = _resize_for_vis(o_rgb)
+    s_vis, _ = _resize_for_vis(s_aligned)
+    d_vis_src, _ = _resize_for_vis(diff_u8)
+    del o_rgb, s_aligned, diff_u8
+
+    o_gray = cv2.cvtColor(o_vis, cv2.COLOR_RGB2GRAY)
+    s_gray = cv2.cvtColor(s_vis, cv2.COLOR_RGB2GRAY)
+    ssim = _compute_ssim(o_gray, s_gray)
+    del o_gray, s_gray, o_vis
 
     # Amplified difference visualization
     scale = 1.0 if max_diff > 180 else min(12.0, 255.0 / max(max_diff, 16.0))
-    diff_vis = np.clip(diff_rgb * scale, 0, 255).astype(np.uint8)
+    diff_vis = cv2.convertScaleAbs(d_vis_src, alpha=scale)
+    diff_fname = f"{comp_prefix}_diff.png"
+    _save_png(diff_vis, output_dir / diff_fname)
+    del diff_vis
 
     # Difference heatmap overlay + changed-region bounding boxes
-    norm_diff = np.clip(diff_gray / max(float(np.percentile(diff_gray, 99.5)), 15.0), 0.0, 1.0)
+    diff_gray_v = np.mean(d_vis_src, axis=2, dtype=np.float32)
+    del d_vis_src
+    norm_diff = np.clip(diff_gray_v / p995, 0.0, 1.0)
     heat_u8 = np.clip(norm_diff * 255.0, 0, 255).astype(np.uint8)
     heat_bgr = cv2.applyColorMap(heat_u8, cv2.COLORMAP_INFERNO)
     heat_rgb = cv2.cvtColor(heat_bgr, cv2.COLOR_BGR2RGB)
+    del heat_bgr, heat_u8
     alpha = np.clip(norm_diff * 0.78, 0.0, 0.78)[..., np.newaxis]
-    overlay = np.clip(s_aligned.astype(np.float32) * 0.75 * (1.0 - alpha) + heat_rgb.astype(np.float32) * alpha, 0, 255).astype(np.uint8)
+    del norm_diff
+    overlay = np.clip(s_vis.astype(np.float32) * 0.75 * (1.0 - alpha) + heat_rgb.astype(np.float32) * alpha, 0, 255).astype(np.uint8)
+    del heat_rgb, alpha, s_vis
 
-    # Contours around meaningful differing regions
+    vh, vw = overlay.shape[:2]
+    changed_mask_v = (diff_gray_v > 8.0).astype(np.uint8) * 255
+    del diff_gray_v
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
-    clean_mask = cv2.morphologyEx(changed_mask, cv2.MORPH_CLOSE, kernel)
+    clean_mask = cv2.morphologyEx(changed_mask_v, cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(clean_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    min_area = max(120, int(target_h * target_w * 0.002))
+    del changed_mask_v, clean_mask
+
+    inv_vis = 1.0 / max(vis_scale, 1e-6)
+    min_area = max(80, int(vh * vw * 0.002))
     changed_boxes: list[dict[str, int | float]] = []
     overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+    del overlay
     for idx, cnt in enumerate(sorted(contours, key=cv2.contourArea, reverse=True)[:8], start=1):
         area = cv2.contourArea(cnt)
         if area < min_area:
             continue
         x, y, bw, bh = cv2.boundingRect(cnt)
         changed_boxes.append({
-            "x": int(x),
-            "y": int(y),
-            "w": int(bw),
-            "h": int(bh),
-            "area_pct": round((area / float(target_h * target_w)) * 100.0, 2),
+            "x": int(round(x * inv_vis)),
+            "y": int(round(y * inv_vis)),
+            "w": int(round(bw * inv_vis)),
+            "h": int(round(bh * inv_vis)),
+            "area_pct": round((area / float(vh * vw)) * 100.0, 2),
         })
-        cv2.rectangle(overlay_bgr, (x, y), (x + bw, y + bh), (68, 68, 255), max(2, min(4, min(target_w, target_h) // 250)))
+        cv2.rectangle(overlay_bgr, (x, y), (x + bw, y + bh), (68, 68, 255), max(2, min(4, min(vw, vh) // 250)))
         cv2.putText(
             overlay_bgr,
             f"D{idx}",
@@ -1258,11 +1409,12 @@ def run_side_by_side_comparison(
             cv2.LINE_AA,
         )
     overlay_out = cv2.cvtColor(overlay_bgr, cv2.COLOR_BGR2RGB)
+    del overlay_bgr
 
-    diff_fname = f"{comp_prefix}_diff.png"
     heat_fname = f"{comp_prefix}_diff_heatmap.png"
-    Image.fromarray(diff_vis).save(output_dir / diff_fname, format="PNG", optimize=True)
-    Image.fromarray(overlay_out).save(output_dir / heat_fname, format="PNG", optimize=True)
+    _save_png(overlay_out, output_dir / heat_fname)
+    del overlay_out
+    gc.collect()
 
     # Metadata diff
     o_flat = _flat_metadata_map(o_meta)
@@ -1366,6 +1518,7 @@ def run_forensic_analysis(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Stage 1: Extract metadata, format, and JPEG compression profile, then close Pillow handle
     with Image.open(source_path) as pil_img:
         pil_img.load()
         fmt = (pil_img.format or "UNKNOWN").upper()
@@ -1375,23 +1528,28 @@ def run_forensic_analysis(
         rgb = _to_rgb_array(pil_img)
         jpeg_metrics = analyze_jpeg_compression(pil_img, rgb)
 
-    # Run ELA + suspicious region overlay
-    ela_vis, heatmap_vis, ela_metrics = run_ela(rgb, quality=ela_quality)
-
-    # Run OpenCV ORB copy-move forgery detection
-    copymove_vis, cm_metrics = run_copy_move_detection(rgb)
-
-    # Run spatial residual noise consistency analysis
-    noise_metrics = analyze_noise_patterns(rgb)
-
-    # Save visualization artifacts as PNG to preserve sharp forensic lines/colors
     ela_fname = f"{case_prefix}_ela.png"
     heatmap_fname = f"{case_prefix}_heatmap.png"
     copymove_fname = f"{case_prefix}_copymove.png"
 
-    Image.fromarray(ela_vis).save(output_dir / ela_fname, format="PNG", optimize=True)
-    Image.fromarray(heatmap_vis).save(output_dir / heatmap_fname, format="PNG", optimize=True)
-    Image.fromarray(copymove_vis).save(output_dir / copymove_fname, format="PNG", optimize=True)
+    # Stage 2: Run ELA sequentially, save PNGs immediately, and free arrays before next step
+    ela_vis, heatmap_vis, ela_metrics = run_ela(rgb, quality=ela_quality)
+    _save_png(ela_vis, output_dir / ela_fname)
+    del ela_vis
+    _save_png(heatmap_vis, output_dir / heatmap_fname)
+    del heatmap_vis
+    gc.collect()
+
+    # Stage 3: Run OpenCV ORB copy-move detection, save PNG immediately, and free array
+    copymove_vis, cm_metrics = run_copy_move_detection(rgb)
+    _save_png(copymove_vis, output_dir / copymove_fname)
+    del copymove_vis
+    gc.collect()
+
+    # Stage 4: Run spatial residual noise consistency analysis and release full-res rgb
+    noise_metrics = analyze_noise_patterns(rgb)
+    del rgb
+    gc.collect()
 
     # Transparent composite scoring (preserves existing baseline weights)
     score, risk_level, verdict, is_suspicious, indicators, findings, summary = _compute_assessment(

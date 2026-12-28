@@ -60,16 +60,19 @@ def _risk_color(risk_level: str) -> colors.Color:
 
 
 def _scaled_image(path: Path, max_w: float, max_h: float) -> RLImage | None:
-    """Load an image into a ReportLab Image flowable preserving aspect ratio."""
+    """Load an image into a ReportLab Image flowable using a bounded thumbnail to save RAM."""
     if not path.is_file():
         return None
     try:
         with PILImage.open(path) as im:
+            im.draft("RGB", (1200, 1200))
             im.load()
-            w, h = im.size
-            # Convert into clean RGB PNG bytes so ReportLab handles all modes reliably
+            rgb = im.convert("RGB")
+            rgb.thumbnail((1200, 1200), PILImage.Resampling.LANCZOS)
+            w, h = rgb.size
             buf = io.BytesIO()
-            im.convert("RGB").save(buf, format="JPEG", quality=88)
+            rgb.save(buf, format="JPEG", quality=86)
+            rgb.close()
             buf.seek(0)
         ratio = min(max_w / max(w, 1), max_h / max(h, 1))
         rl_img = RLImage(buf, width=w * ratio, height=h * ratio)
